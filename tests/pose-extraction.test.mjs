@@ -28,6 +28,13 @@ test('pose extraction prompt asks for a featureless mannequin preserving the ges
   assert.match(poseExtractionPrompt, /mannequin/);
   assert.match(poseExtractionPrompt, /Preserve the original pose/);
   assert.match(poseExtractionPrompt, /Remove the person's face, hair, skin, identity, clothing/);
+  // 无头修复（2026-12-23）：必须明说保留完整椭圆头与双臂双手，禁无头人台，允许拉远完整入画。
+  assert.match(poseExtractionPrompt, /MUST have a complete, smooth, featureless oval head attached to the neck/);
+  assert.match(poseExtractionPrompt, /never remove the head itself/);
+  assert.match(poseExtractionPrompt, /Both arms and both hands must be present/);
+  assert.match(poseExtractionPrompt, /Never draw a headless dress-form/);
+  assert.match(poseExtractionPrompt, /Zoom out as needed so the complete figure fits/);
+  assert.doesNotMatch(poseExtractionPrompt, /same single viewpoint and framing/);
   assert.match(poseExtractionPrompt, /Do not beautify, straighten, mirror/);
 });
 

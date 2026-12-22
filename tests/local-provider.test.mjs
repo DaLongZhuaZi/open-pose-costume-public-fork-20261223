@@ -74,3 +74,32 @@ test('本地默认 Viggle Turbo 6步CFG1，角色标准图保留20步定版', ()
   assert.equal(sheet[7].class_type, 'KSampler');
   assert.equal(sheet[7].inputs.steps, 20);
 });
+
+import { preprocessLocalReference, LOCAL_FIDELITY_CATEGORIES } from '../server/local-provider.mjs';
+import sharp from 'sharp';
+
+test('提取类本地切回20步CFG3保真档，负面含无头词；生图仍Turbo', () => {
+  for (const cat of ['pose-extract', 'costume-extract', 'costume-decompose', 'analyze', 'character-sheet']) {
+    const wf = buildComfyWorkflow({ prompt: 'p', size: '1024x1536', imageNames: ['a.webp'], seed: 7, category: cat });
+    assert.equal(wf[7].class_type, 'KSampler', cat);
+    assert.equal(wf[7].inputs.steps, 20, cat);
+    assert.equal(wf[7].inputs.cfg, 3, cat);
+    assert.equal(wf[12], undefined, cat);
+  }
+  assert.match(LOCAL_NEGATIVE, /headless/);
+  assert.match(LOCAL_NEGATIVE, /missing limbs/);
+  assert.ok(LOCAL_FIDELITY_CATEGORIES.has('pose-extract'));
+});
+
+test('本地提取参考预处理：裁截图黑边+垫白边；生图类原样', async () => {
+  // 200x300 白图上下各50px黑边（截图黑边）
+  const base = await sharp({ create: { width: 200, height: 200, channels: 3, background: { r: 200, g: 180, b: 160 } } }).png().toBuffer();
+  const shot = await sharp(base).extend({ top: 50, bottom: 50, left: 0, right: 0, background: { r: 0, g: 0, b: 0 } }).webp().toBuffer();
+  const out = await preprocessLocalReference(shot, 'pose-extract');
+  const meta = await sharp(out).metadata();
+  // 裁黑边后200x200，垫12%白边 => 248x248
+  assert.equal(meta.width, 248);
+  assert.equal(meta.height, 248);
+  const same = await preprocessLocalReference(shot, 'studio');
+  assert.equal(same, shot);
+});

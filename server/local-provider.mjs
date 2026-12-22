@@ -2,6 +2,7 @@
 // ComfyUI 只绑 tailnet IP、无鉴权，绝不暴露公网；opc-api 是唯一调用方。
 // 本地离线明确报错，绝不自动回落云端（用户手动切换）。
 import { randomInt } from 'node:crypto';
+import sharp from 'sharp';
 
 export const LOCAL_MODEL = 'qwen-image-2.1-Q4_K_M';
 export const LOCAL_OFFLINE_DETAIL =
@@ -30,13 +31,63 @@ export const LOCAL_CLEAN_SEGMENT =
   '【本地画质】画面干净通透、色彩均匀，柔和均匀的光线，无噪点、无脏感；clean image, even colors, soft even lighting.';
 export const LOCAL_NEGATIVE =
   '多人，拼贴，文字，水印，低质量，变形，模糊，脏皮肤，肤色不均，斑驳，噪点，颗粒感，塑料皮肤，蜡像感，油腻反光，' +
-  'dirty skin, blotchy skin, uneven skin tone, noisy, grainy, plastic skin, waxy skin, blurry';
+  'dirty skin, blotchy skin, uneven skin tone, noisy, grainy, plastic skin, waxy skin, blurry, ' +
+  'headless, no head, missing head, missing limbs, missing arms, missing hands, dress form, tailor mannequin';
 const PERSON_CATEGORIES = new Set(['studio', 'character-sheet', 'mcp', 'other', '']);
 export function localPromptFor(prompt, category = '') {
   const anime = /二次元|2D Japanese anime/.test(prompt);
   if (anime) return `${prompt}\n${LOCAL_CLEAN_SEGMENT}`;
   if (PERSON_CATEGORIES.has(category || '')) return `${prompt}\n${LOCAL_SKIN_SEGMENT}`;
   return `${prompt}\n${LOCAL_CLEAN_SEGMENT}`;
+}
+
+// 提取类是结构保真任务（进素材库复用）：本地切回20步CFG3定版，不走Turbo6步CFG1
+// （CFG1负面词不生效、指令遵循弱，复杂透视易丢头丢肢体，2026-12-23无头实发）。
+// 一图解析的服饰/姿势提取 category=analyze，同样保真档。角色标准图同理。
+export const LOCAL_FIDELITY_CATEGORIES = new Set([
+  'character-sheet', 'pose-extract', 'costume-extract', 'costume-decompose', 'analyze',
+]);
+export const LOCAL_EXTRACT_CATEGORIES = new Set([
+  'pose-extract', 'costume-extract', 'costume-decompose', 'analyze',
+]);
+
+// 本地提取参考预处理：裁掉截图黑边（边缘连续近黑行/列）+ 四边垫白边12%，
+// 给头和手留入画空间（极端透视原图头小易被模型丢弃）。只作用于提取类，
+// 生图三参考不垫边，避免改变构图语义。失败时原样返回，不阻断生成。
+export async function preprocessLocalReference(buffer, category = '') {
+  if (!LOCAL_EXTRACT_CATEGORIES.has(category || '')) return buffer;
+  try {
+    const { data, info } = await sharp(buffer).rotate().raw().toBuffer({ resolveWithObject: true });
+    const { width, height, channels } = info;
+    const dark = (x, y) => {
+      const i = (y * width + x) * channels;
+      return data[i] <= 16 && data[i + 1] <= 16 && data[i + 2] <= 16;
+    };
+    const rowDark = (y) => { let n = 0; for (let x = 0; x < width; x += 4) if (dark(x, y)) n++; return n / Math.ceil(width / 4) > 0.98; };
+    const colDark = (x) => { let n = 0; for (let y = 0; y < height; y += 4) if (dark(x, y)) n++; return n / Math.ceil(height / 4) > 0.98; };
+    let top = 0, bottom = height - 1, left = 0, right = width - 1;
+    while (top < height / 2 && rowDark(top)) top++;
+    while (bottom > height / 2 && rowDark(bottom)) bottom--;
+    while (left < width / 2 && colDark(left)) left++;
+    while (right > width / 2 && colDark(right)) right--;
+    // 只裁成规模的黑边（>=2%），避免误裁深色背景主体图边缘几像素。
+    const crop = {
+      left: left >= width * 0.02 ? left : 0,
+      top: top >= height * 0.02 ? top : 0,
+      width: width - (left >= width * 0.02 ? left : 0) - (width - 1 - right >= width * 0.02 ? width - 1 - right : 0),
+      height: height - (top >= height * 0.02 ? top : 0) - (height - 1 - bottom >= height * 0.02 ? height - 1 - bottom : 0),
+    };
+    let image = sharp(buffer).rotate();
+    if (crop.left || crop.top || crop.width !== width || crop.height !== height) image = image.extract(crop);
+    const padX = Math.round(crop.width * 0.12);
+    const padY = Math.round(crop.height * 0.12);
+    return await image
+      .extend({ left: padX, right: padX, top: padY, bottom: padY, background: { r: 255, g: 255, b: 255 } })
+      .webp({ quality: 92 })
+      .toBuffer();
+  } catch {
+    return buffer;
+  }
 }
 
 export function buildComfyWorkflow({ prompt, size, imageNames = [], seed = randomInt(0, 2 ** 31), category = '' }) {
@@ -80,8 +131,8 @@ export function buildComfyWorkflow({ prompt, size, imageNames = [], seed = rando
     9: { class_type: 'SaveImage', inputs: { images: ['8', 0], filename_prefix: 'opc/local' } },
   };
   // Viggle Turbo v0.3 6步 CFG1 为本地默认（实测三参考309s vs 定版411s，肤质/保真不降）；
-  // 角色标准图多角度保真优先，保留20步定版。Turbo 无 CFG，负面词不生效，靠正向增补段。
-  if (category !== 'character-sheet') {
+  // 角色标准图与提取类保真优先，保留20步CFG3定版（负面词生效）。
+  if (!LOCAL_FIDELITY_CATEGORIES.has(category || '')) {
     workflow[12] = {
       class_type: 'ViggleTurboLora',
       inputs: {
@@ -170,7 +221,8 @@ export async function checkLocalOnline(base, timeoutMs = 4000) {
 export async function callLocalComfy({ base, job, images, onStatus }) {
   const signal = job.controller.signal;
   const imageNames = [];
-  for (const [index, image] of images.entries()) {
+  for (const [index, rawImage] of images.entries()) {
+    const image = await preprocessLocalReference(rawImage, job.category || '');
     const form = new FormData();
     form.set('image', new Blob([image], { type: 'image/webp' }), `opc-${job.id}-${index + 1}.webp`);
     form.set('overwrite', 'true');

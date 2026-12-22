@@ -37,7 +37,7 @@ test('pose tweak prompt keeps mannequin style and untouched parts', () => {
   assert.match(prompt, /抬起左手，头向右转/);
   assert.match(prompt, /light-gray mannequin/);
   assert.match(prompt, /not mentioned in the adjustment must stay exactly/);
-  assert.match(prompt, /No face, hair, skin, clothing/);
+  assert.match(prompt, /No facial features, hair, skin, clothing/);
 });
 
 test('character sheet prompts: four views, upgrade description, text-only', () => {
