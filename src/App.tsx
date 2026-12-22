@@ -42,6 +42,7 @@ import { ExtractionDialog } from './costume-extraction-ui';
 import { generationCopy } from './generation-copy';
 import {
   defaultImageConfig,
+  formatGenerationError,
   generateReferenceImage,
   imageConfigReady,
   ImageGenerationError,
@@ -792,11 +793,10 @@ export default function App() {
       const t = generationCopy[lang];
       const code = failure instanceof ImageGenerationError ? failure.code : 'networkFailed';
       const summary = t[code as keyof typeof t] || t.networkFailed;
-      const detail = failure instanceof ImageGenerationError ? failure.message : '';
       setGenerationJob({
         ...details,
         status: 'error',
-        error: `${summary}${detail ? `\n${detail}` : ''}`,
+        error: formatGenerationError(lang, failure, summary),
       });
     }
   }
@@ -864,14 +864,14 @@ export default function App() {
     } catch (error) {
       if (task === extractionTask.current) {
         const code = error instanceof ImageGenerationError ? error.code : 'networkFailed';
-        const detail = error instanceof ImageGenerationError ? error.message : '';
         const failed =
           kind === 'pose'
             ? studioCopy[lang].poseExtractionFailed
             : studioCopy[lang].costumeExtractionFailed;
-        setExtractionError(
-          `${failed} ${generationCopy[lang][code as keyof typeof generationCopy.zh] || generationCopy[lang].networkFailed}${detail ? `\n${detail}` : ''}`,
-        );
+        const summary =
+          generationCopy[lang][code as keyof typeof generationCopy.zh] ||
+          generationCopy[lang].networkFailed;
+        setExtractionError(`${failed} ${formatGenerationError(lang, error, summary)}`);
       }
     } finally {
       if (preview) URL.revokeObjectURL(preview);

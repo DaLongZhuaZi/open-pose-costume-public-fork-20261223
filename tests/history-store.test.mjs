@@ -187,7 +187,9 @@ test('api: history/stats require auth; failed job in history, quota refunded', a
   const history = await (await fetch(`${base}/api/history?page=1&limit=20`, { headers: auth })).json();
   assert.equal(history.total, 1);
   assert.equal(history.items[0].status, 'failed');
-  assert.match(history.items[0].error.detail, /暂无可用 token/);
+  assert.equal(history.items[0].error.detail, 'no token');
+  assert.equal(history.items[0].error.source, 'flow2api');
+  assert.equal(history.items[0].error.status, 503);
   assert.deepEqual(history.items[0].references, [{ kind: 'costume', id: 'SPR-0001', type: 'upload' }]);
   const stats = await (await fetch(`${base}/api/stats`, { headers: auth })).json();
   assert.equal(stats.failed, 1);

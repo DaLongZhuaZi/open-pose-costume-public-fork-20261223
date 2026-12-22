@@ -12,7 +12,7 @@ export interface ServerHistoryItem {
   quality: string;
   status: 'queued' | 'generating' | 'succeeded' | 'failed' | 'cancelled';
   attempt: number;
-  error: { message: string; detail: string } | null;
+  error: { message: string; detail: string; source?: string; status?: number } | null;
   hasImage: boolean;
   resultBytes: number;
   createdAt: string;

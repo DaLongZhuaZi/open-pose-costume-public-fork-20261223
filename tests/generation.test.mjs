@@ -245,12 +245,12 @@ test('provider errors are redacted and not retried automatically', async () => {
           : Response.json({ error: { message: `Rejected ${config.apiKey}` } }, { status: 401 });
       },
     ),
-    (error) => error.code === 'providerFailed' && !error.message.includes(config.apiKey),
+    (error) => error.code === 'upstreamFailed' && error.status === 401 && error.message.includes('Rejected') && !error.message.includes(config.apiKey),
   );
   assert.equal(calls, 2);
 });
 
-test('HTTP 400 responses surface the safety-review guidance without exposing the key', async () => {
+test('HTTP 400 responses surface the upstream raw message without exposing the key', async () => {
   let calls = 0;
   await assert.rejects(
     api.generateReferenceImage(
@@ -268,7 +268,7 @@ test('HTTP 400 responses surface the safety-review guidance without exposing the
             );
       },
     ),
-    (error) => error.code === 'safetyReviewFailed' && !error.message.includes(config.apiKey),
+    (error) => error.code === 'upstreamFailed' && error.status === 400 && error.message.includes('Safety rejected') && !error.message.includes(config.apiKey),
   );
   assert.equal(calls, 2);
 });

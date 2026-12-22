@@ -52,22 +52,7 @@ export function parseGeminiResult(payload) {
   return null;
 }
 
-// 把上游错误映射成中文可读提示，不透传上游原文。
-export function mapGeminiError(status, payload) {
-  const raw = JSON.stringify(payload || {}).toLowerCase();
-  if (
-    status === 503 ||
-    status === 500 ||
-    raw.includes('token') ||
-    raw.includes('unusual_activity') ||
-    raw.includes('no downloadable media')
-  )
-    return '上游 Gemini 暂无可用 token（或触发风控冷却），请稍后再试或切换 OpenWego 免费生成。';
-  if (status === 429) return '上游 Gemini 触发限流，请稍后再试或切换 OpenWego 免费生成。';
-  if (status === 400) return '上游 Gemini 拒绝了本次请求（可能触发安全审查），请替换参考图或修改描述后重试。';
-  if (status === 401 || status === 403) return '本站生图服务凭据异常，请联系维护者。';
-  return `上游 Gemini 暂时不可用（HTTP ${status || 502}），请稍后再试或切换 OpenWego 免费生成。`;
-}
+// 上游错误原文透传见 upstream-error.mjs，不再自编映射文案。
 
 const TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 

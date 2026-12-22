@@ -25,6 +25,7 @@ import { ComparisonWipe, ImageDownloadButton, ImageLightbox } from './generation
 import { generationCopy } from './generation-copy';
 import { studioCopy } from './studio-copy';
 import {
+  formatHistoryError,
   getSiteToken,
   imageConfigReady,
   imageServiceForConfig,
@@ -388,7 +389,9 @@ function ServerHistoryThumbnail({
             {record.durationMs != null && ` · ${Math.round(record.durationMs / 1000)}${t.seconds}`}
           </small>
           {statusText && <small>{statusText}</small>}
-          {record.error?.detail && <small className="studio-history-error">{record.error.detail}</small>}
+          {record.error?.detail && (
+            <small className="studio-history-error">{formatHistoryError(lang, record.error)}</small>
+          )}
           <small>
             {t.historyExpires} {new Date(record.expiresAt).toLocaleDateString(lang === 'zh' ? 'zh-CN' : 'en')}
             {record.expiringSoon && ` · ${t.historyExpiringSoon}`}

@@ -8,7 +8,6 @@ import { join } from 'node:path';
 import {
   aspectRatioForSize,
   buildGeminiRequest,
-  mapGeminiError,
   parseGeminiResult,
   signSiteToken,
   verifySiteToken,
@@ -37,16 +36,13 @@ test('gemini request shape: prompt first, inlineData webp, imageConfig', () => {
   assert.equal(auto.generationConfig.imageConfig, undefined);
 });
 
-test('gemini result parsing and error mapping', () => {
+test('gemini result parsing', () => {
   const png = Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString('base64');
   const payload = {
     candidates: [{ content: { parts: [{ text: 'ok' }, { inlineData: { mimeType: 'image/png', data: png } }] } }],
   };
   assert.equal(parseGeminiResult(payload), `data:image/png;base64,${png}`);
   assert.equal(parseGeminiResult({ candidates: [] }), null);
-  assert.match(mapGeminiError(503, { error: { message: 'no token available' } }), /暂无可用 token/);
-  assert.match(mapGeminiError(429, null), /限流/);
-  assert.doesNotMatch(mapGeminiError(503, { error: { message: 'secret upstream detail' } }), /secret/);
 });
 
 test('site token sign/verify', () => {
@@ -157,7 +153,7 @@ test('auth: jobs require login, wrong password rejected', async () => {
   assert.equal(wrong.status, 401);
 });
 
-test('site job: token-pool 503 maps to Chinese detail, request shape correct', async () => {
+test('site job: token-pool 503 passes upstream raw detail through, request shape correct', async () => {
   mockMode = 'token-empty';
   const login = await fetch(`${base}/api/login`, {
     method: 'POST',
@@ -171,7 +167,9 @@ test('site job: token-pool 503 maps to Chinese detail, request shape correct', a
   const { jobId, jobToken } = await submitted.json();
   const done = await pollJob(jobId, jobToken, token);
   assert.equal(done.status, 'failed');
-  assert.match(done.error.detail, /暂无可用 token/);
+  assert.equal(done.error.detail, '没有可用的 Token 进行图片生成');
+  assert.equal(done.error.source, 'flow2api');
+  assert.equal(done.error.status, 503);
   assert.equal(lastUpstream.url, '/v1beta/models/nano-banana-3:generateContent');
   assert.equal(lastUpstream.keyHeader, 'test-gemini-key');
   assert.equal(lastUpstream.body.contents[0].parts[0].text, 'test prompt');

@@ -211,8 +211,15 @@ export function createToolCaller({
   async function apiJson(path, options = {}) {
     const response = await api(path, options);
     const payload = await response.json().catch(() => null);
-    if (!response.ok)
-      throw new ToolError(payload?.error?.detail || payload?.error?.message || `请求失败 HTTP ${response.status}`);
+    if (!response.ok) {
+      const err = payload?.error || {};
+      const raw = err.detail || err.message || `请求失败 HTTP ${response.status}`;
+      throw new ToolError(
+        err.source && err.source !== 'site'
+          ? `${err.source} 上游错误 HTTP ${err.status || response.status}：${raw}`
+          : raw,
+      );
+    }
     return payload;
   }
 
@@ -360,7 +367,16 @@ export function createToolCaller({
   async function jobResultContent(job, saveTo) {
     const summary = {
       jobId: job.jobId, historyId: job.jobId, status: job.status,
-      ...(job.error ? { error: job.error.detail || job.error.message } : {}),
+      ...(job.error
+        ? {
+            error:
+              job.error.source && job.error.source !== 'site'
+                ? `${job.error.source} 上游错误 HTTP ${job.error.status || ''}：${job.error.detail || job.error.message}`
+                : job.error.detail || job.error.message,
+            errorSource: job.error.source || 'site',
+            errorStatus: job.error.status || null,
+          }
+        : {}),
       ...(job.note ? { note: job.note } : {}),
       resultUrl: `${displayBase}/api/history/${job.jobId}/image`,
     };

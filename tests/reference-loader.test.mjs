@@ -70,7 +70,14 @@ test('frontend maps reference_host_not_allowed to its own message, not safety re
     api.generationErrorCodeForStatus(400, 'HTTP 400 · reference_host_not_allowed'),
     'referenceHostNotAllowed',
   );
-  assert.equal(api.generationErrorCodeForStatus(400, 'safety rejected'), 'safetyReviewFailed');
+  assert.equal(api.generationErrorCodeForStatus(400, 'safety rejected'), 'upstreamFailed');
   assert.match(copy.generationCopy.zh.referenceHostNotAllowed, /参考图来源不被本站后端允许/);
   assert.ok(copy.generationCopy.en.referenceHostNotAllowed);
+});
+
+test('frontend maps upstream errors to upstreamFailed (raw passthrough), not networkFailed', () => {
+  assert.equal(api.generationErrorCodeForStatus(500, 'Flow RPC no media'), 'upstreamFailed');
+  assert.equal(api.generationErrorCodeForStatus(503, ''), 'upstreamFailed');
+  assert.equal(api.generationErrorCodeForStatus(401, ''), 'upstreamFailed');
+  assert.equal(api.generationErrorCodeForStatus(403, ''), 'upstreamFailed');
 });

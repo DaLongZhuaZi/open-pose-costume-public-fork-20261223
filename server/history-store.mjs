@@ -54,6 +54,8 @@ export class HistoryStore {
         attempt INTEGER NOT NULL DEFAULT 0,
         error_code TEXT,
         error_detail TEXT,
+        error_source TEXT,
+        error_status INTEGER,
         result_file TEXT,
         result_url TEXT,
         result_bytes INTEGER NOT NULL DEFAULT 0,
@@ -65,6 +67,12 @@ export class HistoryStore {
       CREATE INDEX IF NOT EXISTS idx_jobs_created ON jobs(created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_jobs_route_created ON jobs(route, created_at);
     `);
+    // 旧库迁移：补上游错误来源/状态列。
+    const columns = new Set(
+      this.db.prepare('PRAGMA table_info(jobs)').all().map((row) => row.name),
+    );
+    if (!columns.has('error_source')) this.db.exec('ALTER TABLE jobs ADD COLUMN error_source TEXT');
+    if (!columns.has('error_status')) this.db.exec('ALTER TABLE jobs ADD COLUMN error_status INTEGER');
     this.markInterrupted();
   }
 
@@ -73,7 +81,7 @@ export class HistoryStore {
     const result = this.db
       .prepare(
         `UPDATE jobs SET status='failed', error_code='interrupted',
-           error_detail='服务重启，任务已中断，请重新生成。',
+           error_detail='服务重启，任务已中断，请重新生成。', error_source='site',
            finished_at=?, updated_at=?, duration_ms=?-created_at
          WHERE status IN ('queued','generating')`,
       )
@@ -91,7 +99,7 @@ export class HistoryStore {
   }
 
   // 状态流转；终态不被覆盖（取消已完成 job 不改历史）。
-  updateStatus(id, status, { attempt, errorCode, errorDetail, now = Date.now() } = {}) {
+  updateStatus(id, status, { attempt, errorCode, errorDetail, errorSource, errorStatus, now = Date.now() } = {}) {
     const row = this.db.prepare('SELECT status, created_at FROM jobs WHERE id=?').get(id);
     if (!row || TERMINAL_STATUSES.includes(row.status)) return false;
     const terminal = TERMINAL_STATUSES.includes(status);
@@ -99,6 +107,7 @@ export class HistoryStore {
       .prepare(
         `UPDATE jobs SET status=?, attempt=COALESCE(?, attempt),
            error_code=COALESCE(?, error_code), error_detail=COALESCE(?, error_detail),
+           error_source=COALESCE(?, error_source), error_status=COALESCE(?, error_status),
            updated_at=?, finished_at=?, duration_ms=? WHERE id=?`,
       )
       .run(
@@ -106,6 +115,8 @@ export class HistoryStore {
         attempt ?? null,
         errorCode ?? null,
         errorDetail ?? null,
+        errorSource ?? null,
+        errorStatus ?? null,
         now,
         terminal ? now : null,
         terminal ? now - row.created_at : null,
@@ -179,7 +190,12 @@ export class HistoryStore {
       status: row.status,
       attempt: row.attempt,
       error: row.error_code
-        ? { message: row.error_code, detail: row.error_detail || '' }
+        ? {
+            message: row.error_code,
+            detail: row.error_detail || '',
+            ...(row.error_source ? { source: row.error_source } : {}),
+            ...(row.error_status ? { status: row.error_status } : {}),
+          }
         : null,
       hasImage: Boolean(row.result_file || row.result_url),
       resultBytes: row.result_bytes,

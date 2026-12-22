@@ -166,13 +166,13 @@ test('reference network failures are distinguished from provider connection fail
 });
 
 
-test('HTTP 403 is reported as access denied without retrying the paid request', async () => {
+test('HTTP 403 is reported as upstream raw error without retrying the paid request', async () => {
   const reference = { kind: 'pose', title: { zh: 'test', en: 'test' }, keywords: { zh: '', en: '' }, variant: { id: 'pose', original: 'https://ai-pose-gallery.pages.dev/img/test.png' } };
   let posts = 0;
   await assert.rejects(api.generateReferenceImage({ ...api.defaultImageConfig, apiKey: 'test-secret' }, [reference], 'test', new AbortController().signal, async (_url, options) => {
     if (options.method === 'POST') { posts++; return new Response('Forbidden', { status: 403 }); }
     return new Response(new Blob(['test'], { type: 'image/png' }));
-  }), (error) => error.code === 'accessDenied' && String(error.detail || error.message).includes('403'));
+  }), (error) => error.code === 'upstreamFailed' && error.status === 403 && error.message.includes('Forbidden'));
   assert.equal(posts, 1);
 });
 

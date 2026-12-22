@@ -346,20 +346,59 @@ export function referencePrompt(references: ImageReference[], lang: Lang): strin
     : `Create a finished character illustration from the attached references. Follow the pose and balance of the pose reference and the garment and material details of the costume reference. Keep the character fully clothed, with a simple background and no text or watermark.\n${details}\n${output}`;
 }
 
-export function generationErrorCodeForStatus(status: number, detail = ''): string {
+export function generationErrorCodeForStatus(_status: number, detail = ''): string {
   if (detail.includes('reference_host_not_allowed')) return 'referenceHostNotAllowed';
-  if (status === 400) return 'safetyReviewFailed';
-  if (status === 403) return 'accessDenied';
-  return 'providerFailed';
+  return 'upstreamFailed';
 }
 
 export class ImageGenerationError extends Error {
   constructor(
     public code: string,
     message = '',
+    public source = '',
+    public status = 0,
   ) {
     super(message);
   }
+}
+
+const UPSTREAM_LABELS: Record<string, string> = {
+  flow2api: 'flow2api',
+  atomflow: 'Atomflow',
+  openwego: 'OpenWego',
+};
+
+// 上游错误直接展示来源+状态+原文；本站错误标明本站。summary 为本地文案兜底。
+export function formatGenerationError(lang: Lang, error: unknown, summary: string): string {
+  if (error instanceof ImageGenerationError && error.code === 'upstreamFailed') {
+    const label = UPSTREAM_LABELS[error.source] || error.source || (lang === 'zh' ? '上游' : 'Upstream');
+    const head =
+      lang === 'zh'
+        ? `${label} 上游错误${error.status ? ` HTTP ${error.status}` : ''}`
+        : `${label} upstream error${error.status ? ` HTTP ${error.status}` : ''}`;
+    return error.message ? `${head}${lang === 'zh' ? '：' : ': '}${error.message}` : head;
+  }
+  const detail = error instanceof ImageGenerationError ? error.message : '';
+  if (error instanceof ImageGenerationError && error.source === 'site' && detail)
+    return lang === 'zh' ? `本站错误：${detail}` : `Site error: ${detail}`;
+  return `${summary}${detail ? `\n${detail}` : ''}`;
+}
+
+export function formatHistoryError(
+  lang: Lang,
+  error: { message: string; detail: string; source?: string; status?: number },
+): string {
+  if (error.source && error.source !== 'site') {
+    const label = UPSTREAM_LABELS[error.source] || error.source;
+    const head =
+      lang === 'zh'
+        ? `${label} 上游错误${error.status ? ` HTTP ${error.status}` : ''}`
+        : `${label} upstream error${error.status ? ` HTTP ${error.status}` : ''}`;
+    return error.detail ? `${head}${lang === 'zh' ? '：' : ': '}${error.detail}` : head;
+  }
+  if (error.source === 'site' && error.detail)
+    return lang === 'zh' ? `本站错误：${error.detail}` : `Site error: ${error.detail}`;
+  return error.detail;
 }
 
 export async function validateReferenceFile(
@@ -380,13 +419,21 @@ export async function validateReferenceFile(
 }
 
 function safeMessage(message: string, key: string): string {
-  return message
-    .split(key)
-    .join('[redacted]')
-    .split(encodeURIComponent(key))
-    .join('[redacted]')
+  let text = message;
+  if (key) text = text.split(key).join('[redacted]').split(encodeURIComponent(key)).join('[redacted]');
+  return text
+    .replace(/data:image\/[^\s"'<>]+/gi, '[image omitted]')
+    .replace(/Bearer\s+[^\s"'<>]+/gi, 'Bearer [redacted]')
+    .replace(/\bsk-[\w-]+/g, '[redacted]')
+    .replace(
+      /\b(api[_-]?key|access[_-]?token|refresh[_-]?token|token|cookie|password|authorization|secret)\b\s*[:=]\s*[^\s,;"'<>]+/gi,
+      '$1=[redacted]',
+    )
+    .replace(/([?&][\w-]+=)[^\s&#"'<>]*/g, '$1[redacted]')
+    .replace(/[A-Za-z0-9+/=_-]{64,}/g, '[redacted]')
     .replace(/[\u0000-\u001f]/g, ' ')
-    .slice(0, 350);
+    .trim()
+    .slice(0, 500);
 }
 
 export function imageResult(payload: unknown): string {
@@ -452,9 +499,9 @@ export async function generateReferenceImage(
     const service = imageServiceForConfig(valid);
     const siteToken = getSiteToken() || (service === 'site' ? valid.apiKey : '');
     if (service === 'site' && (!jobApiUrl.trim() || !siteToken))
-      throw new ImageGenerationError('providerFailed', '请先在生图设置中登录本站后再生成。');
+      throw new ImageGenerationError('providerFailed', '请先在生图设置中登录本站后再生成。', 'site');
     if (service === 'atomflow' && jobApiUrl.trim() && atomflowRoute(imageEndpoint(valid.baseUrl)) && !siteToken)
-      throw new ImageGenerationError('providerFailed', '请先在生图设置中登录本站后再生成。');
+      throw new ImageGenerationError('providerFailed', '请先在生图设置中登录本站后再生成。', 'site');
     const jobResult = await generateWithJobApi(
       jobApiUrl,
       valid,
@@ -468,25 +515,22 @@ export async function generateReferenceImage(
     ).catch((error) => {
       if (combined.aborted) throw error;
       const status = Number((error as { jobStatus?: unknown })?.jobStatus) || 0;
-      const detail =
-        (error as { diagnostic?: string })?.diagnostic ||
-        safeMessage(error instanceof Error ? error.message : '', valid.apiKey);
-      if (status === 403)
-        throw new ImageGenerationError('accessDenied', `HTTP 403${detail ? ` · ${detail}` : ''}`);
-      if (status === 400)
-        throw new ImageGenerationError(
-          generationErrorCodeForStatus(status, detail),
-          `HTTP 400${detail ? ` · ${detail}` : ''}`,
-        );
-      if (status === 401)
-        throw new ImageGenerationError(
-          'providerFailed',
-          `HTTP ${status}${detail ? ` · ${detail}` : ''}`,
-        );
+      const source = String((error as { errorSource?: unknown })?.errorSource || '');
+      const errorCode = String((error as { errorCode?: unknown })?.errorCode || '');
+      const detail = safeMessage(error instanceof Error ? error.message : '', valid.apiKey);
+      // 上游错误：原文透传（来源+状态在展示层拼）；本站错误：标明本站；
+      // 无状态的 fetch 失败才是真的网络问题。
+      if (source && source !== 'site')
+        throw new ImageGenerationError('upstreamFailed', detail || `HTTP ${status}`, source, status);
+      if (status > 0) {
+        if (errorCode === 'reference_host_not_allowed' || detail.includes('reference_host_not_allowed'))
+          throw new ImageGenerationError('referenceHostNotAllowed', detail, 'site', status);
+        throw new ImageGenerationError('providerFailed', detail || errorCode || `HTTP ${status}`, 'site', status);
+      }
       throw new ImageGenerationError('networkFailed', detail);
     });
     if (service === 'site' && !jobResult)
-      throw new ImageGenerationError('providerFailed', '本站生图通道不可用，请稍后再试。');
+      throw new ImageGenerationError('providerFailed', '本站生图通道不可用，请稍后再试。', 'site');
     if (jobResult)
       return imageResult(
         jobResult.startsWith('data:')
@@ -549,11 +593,26 @@ export async function generateReferenceImage(
       valid.apiKey,
     );
     if (!response.ok || payload?.error) {
-      const message = typeof payload?.error?.message === 'string' ? payload.error.message : '';
+      const raw =
+        (typeof payload?.error?.message === 'string' && payload.error.message) ||
+        (typeof payload?.error === 'string' && payload.error) ||
+        (typeof payload?.detail === 'string' && payload.detail) ||
+        (typeof payload?.message === 'string' && payload.message) ||
+        '';
+      const serviceName = imageServiceForConfig(valid);
+      const source =
+        serviceName === 'openwego' || serviceName === 'atomflow'
+          ? serviceName
+          : new URL(endpoint).hostname;
+      let rawText = raw;
+      if (!rawText && diagnostic) {
+        try { rawText = JSON.parse(diagnostic)?.response || ''; } catch { /* ignore */ }
+      }
       throw new ImageGenerationError(
-        generationErrorCodeForStatus(response.status, message),
-        diagnostic ||
-          `HTTP ${response.status}${message ? ` · ${safeMessage(message, valid.apiKey)}` : ''}`,
+        'upstreamFailed',
+        safeMessage(rawText, valid.apiKey) || `HTTP ${response.status}`,
+        source,
+        response.status,
       );
     }
     return imageResult(payload);

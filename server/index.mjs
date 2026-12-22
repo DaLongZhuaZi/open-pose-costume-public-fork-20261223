@@ -4,7 +4,6 @@ import sharp from 'sharp';
 import bcrypt from 'bcryptjs';
 import {
   buildGeminiRequest,
-  mapGeminiError,
   parseGeminiResult,
   passwordMatches,
   signSiteToken,
@@ -15,6 +14,7 @@ import { createHistoryStoreFromEnv } from './history-store.mjs';
 import { createReferenceLoader, ReferenceError } from './reference-loader.mjs';
 import { AssetStore, mergeCatalog } from './asset-store.mjs';
 import { createToolCaller, handleMcpMessage } from './mcp-core.mjs';
+import { sanitizeUpstreamDetail, upstreamErrorDetail } from './upstream-error.mjs';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
@@ -63,17 +63,27 @@ const jobs = new Map();
 const queue = [];
 let activeJobs = 0;
 
+// source: 'site' 为本站本地错误；'flow2api'/'atomflow' 为上游错误，detail 为上游原文（已脱敏）。
 class ApiError extends Error {
-  constructor(status, code, detail = '') {
+  constructor(status, code, detail = '', source = 'site') {
     super(detail || code);
     this.status = status;
     this.code = code;
     this.detail = cleanDetail(detail);
+    this.source = source;
   }
 }
 
 function cleanDetail(value) {
-  return typeof value === 'string' ? value.replace(/[\u0000-\u001f]/g, ' ').slice(0, 350) : '';
+  return typeof value === 'string' ? value.replace(/[\u0000-\u001f]/g, ' ').slice(0, 500) : '';
+}
+
+// 读上游响应：保留原文文本供错误透传，JSON 能解析则给 payload。
+async function readUpstream(response) {
+  const text = await response.text().catch(() => '');
+  let payload = null;
+  try { payload = JSON.parse(text); } catch { /* 非 JSON 原文走 text */ }
+  return { payload, text };
 }
 
 function json(response, status, payload) {
@@ -171,7 +181,7 @@ async function prepareReferences(job) {
   return output;
 }
 
-function resultFromPayload(payload) {
+function resultFromPayload(payload, source = 'atomflow') {
   const row = payload?.data?.[0];
   if (typeof row?.b64_json === 'string') {
     if (
@@ -179,7 +189,7 @@ function resultFromPayload(payload) {
       row.b64_json.length % 4 !== 0 ||
       !/^[A-Za-z0-9+/]+={0,2}$/.test(row.b64_json)
     )
-      throw new ApiError(502, 'invalid_provider_result');
+      throw new ApiError(502, 'invalid_provider_result', upstreamErrorDetail({ status: 502, payload }), source);
     const bytes = Buffer.from(row.b64_json, 'base64');
     const mime = bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))
       ? 'image/png'
@@ -188,14 +198,14 @@ function resultFromPayload(payload) {
         : bytes.subarray(0, 4).toString() === 'RIFF' && bytes.subarray(8, 12).toString() === 'WEBP'
           ? 'image/webp'
           : '';
-    if (!mime) throw new ApiError(502, 'invalid_provider_result');
+    if (!mime) throw new ApiError(502, 'invalid_provider_result', upstreamErrorDetail({ status: 502, payload }), source);
     return `data:${mime};base64,${row.b64_json}`;
   }
   if (typeof row?.url === 'string') {
     const url = new URL(row.url);
     if (url.protocol === 'https:' && !url.username && !url.password) return url.href;
   }
-  throw new ApiError(502, 'invalid_provider_result');
+  throw new ApiError(502, 'invalid_provider_result', upstreamErrorDetail({ status: 502, payload }), source);
 }
 
 function wait(milliseconds, signal) {
@@ -223,6 +233,7 @@ async function callSiteProvider(job, images) {
     job.updatedAt = Date.now();
     persistStatus(job, 'generating');
     let response;
+    let fetchError = null;
     try {
       response = await fetch(url, {
         method: 'POST',
@@ -233,22 +244,28 @@ async function callSiteProvider(job, images) {
       });
     } catch (error) {
       if (job.controller.signal.aborted) throw error;
-      response = { ok: false, status: 502, json: async () => null };
+      fetchError = error;
+      response = { ok: false, status: 502, statusText: '', text: async () => '' };
     }
-    const payload = await response.json().catch(() => null);
+    const { payload, text } = await readUpstream(response);
     if (response.ok) {
       const result = parseGeminiResult(payload);
       if (result) return result;
-      throw new ApiError(502, 'provider_failed', '上游 Gemini 没有返回图片，请稍后再试。');
+      throw new ApiError(502, 'provider_failed',
+        upstreamErrorDetail({ status: 502, payload, text, secrets: [GEMINI_API_KEY] }), 'flow2api');
     }
     const status = Number(response.status) || 502;
     console.log(JSON.stringify({ event: 'site_provider_failed', status, attempt }));
-    // 503 多为 token 池空/风控冷却，立即重试无益，直接映射返回。
+    // 503 多为 token 池空/风控冷却，立即重试无益，直接透传上游原文返回。
     if (![502, 524].includes(status) || attempt === 3)
-      throw new ApiError(status, 'provider_failed', mapGeminiError(status, payload));
+      throw new ApiError(status, 'provider_failed',
+        fetchError
+          ? sanitizeUpstreamDetail(`${fetchError.name || 'Error'}: ${fetchError.message || fetchError}`, [GEMINI_API_KEY])
+          : upstreamErrorDetail({ status, statusText: response.statusText, payload, text, secrets: [GEMINI_API_KEY] }),
+        'flow2api');
     await wait(1_500 * 2 ** (attempt - 1) + Math.floor(Math.random() * 500), job.controller.signal);
   }
-  throw new ApiError(502, 'provider_failed', mapGeminiError(502, null));
+  throw new ApiError(502, 'provider_failed', 'HTTP 502', 'flow2api');
 }
 
 async function callProvider(job, images) {
@@ -274,6 +291,7 @@ async function callProvider(job, images) {
     );
 
     let response;
+    let fetchError = null;
     try {
       response = await fetch(upstream, {
         method: 'POST',
@@ -282,18 +300,22 @@ async function callProvider(job, images) {
         headers: { Authorization: `Bearer ${job.apiKey}`, Accept: 'application/json' },
         body: form,
       });
-    } catch {
-      response = { ok: false, status: 502, json: async () => null };
+    } catch (error) {
+      if (job.controller.signal.aborted) throw error;
+      fetchError = error;
+      response = { ok: false, status: 502, statusText: '', text: async () => '' };
     }
-    const payload = await response.json().catch(() => null);
-    if (response.ok && !payload?.error) return resultFromPayload(payload);
+    const { payload, text } = await readUpstream(response);
+    if (response.ok && !payload?.error) return resultFromPayload(payload, 'atomflow');
     const status = Number(response.status) || 502;
-    const detail = cleanDetail(payload?.error?.message || `HTTP ${status}`);
+    const detail = fetchError
+      ? sanitizeUpstreamDetail(`${fetchError.name || 'Error'}: ${fetchError.message || fetchError}`, [job.apiKey])
+      : upstreamErrorDetail({ status, statusText: response.statusText, payload, text, secrets: [job.apiKey] });
     if (!RETRY_STATUSES.has(status) || attempt === 3)
-      throw new ApiError(status, 'provider_failed', detail);
+      throw new ApiError(status, 'provider_failed', detail, 'atomflow');
     await wait(1_500 * 2 ** (attempt - 1) + Math.floor(Math.random() * 500), job.controller.signal);
   }
-  throw new ApiError(502, 'provider_failed');
+  throw new ApiError(502, 'provider_failed', 'HTTP 502', 'atomflow');
 }
 
 async function runJob(job) {
@@ -309,8 +331,8 @@ async function runJob(job) {
   } catch (error) {
     if (job.controller.signal.aborted) {
       job.status = 'failed';
-      job.error = { message: 'cancelled', status: 499 };
-      persistStatus(job, 'cancelled', { errorCode: 'cancelled', errorDetail: '已取消生成。' });
+      job.error = { message: 'cancelled', status: 499, source: 'site' };
+      persistStatus(job, 'cancelled', { errorCode: 'cancelled', errorDetail: '已取消生成。', errorSource: 'site', errorStatus: 499 });
     } else {
       const failure = error instanceof ApiError ? error : new ApiError(502, 'internal_error');
       job.status = 'failed';
@@ -318,8 +340,14 @@ async function runJob(job) {
         message: failure.code,
         detail: failure.detail,
         status: failure.status,
+        source: failure.source || 'site',
       };
-      persistStatus(job, 'failed', { errorCode: failure.code, errorDetail: failure.detail || failure.code });
+      persistStatus(job, 'failed', {
+        errorCode: failure.code,
+        errorDetail: failure.detail || failure.code,
+        errorSource: failure.source || 'site',
+        errorStatus: failure.status,
+      });
     }
   } finally {
     job.apiKey = '';
@@ -819,7 +847,12 @@ const server = createServer(async (request, response) => {
   } catch (error) {
     const failure = error instanceof ApiError ? error : new ApiError(500, 'internal_error');
     json(response, failure.status, {
-      error: { message: failure.code, ...(failure.detail ? { detail: failure.detail } : {}) },
+      error: {
+        message: failure.code,
+        ...(failure.detail ? { detail: failure.detail } : {}),
+        source: failure.source || 'site',
+        status: failure.status,
+      },
     });
   }
 });

@@ -5,7 +5,7 @@ import type { ImageConfig, ImageReference } from './generation';
 interface JobStatus {
   status?: 'queued' | 'preparing' | 'generating' | 'retrying' | 'succeeded' | 'failed';
   result?: string;
-  error?: { message?: string; detail?: string; status?: number };
+  error?: { message?: string; detail?: string; status?: number; source?: string };
 }
 
 function jobApiBase(value: string): string {
@@ -30,7 +30,7 @@ function delay(milliseconds: number, signal: AbortSignal): Promise<void> {
 }
 
 function safeDetail(value: unknown): string {
-  return typeof value === 'string' ? value.replace(/[\u0000-\u001f]/g, ' ').slice(0, 350) : '';
+  return typeof value === 'string' ? value.replace(/[\u0000-\u001f]/g, ' ').slice(0, 500) : '';
 }
 
 export interface JobApiOptions {
@@ -94,7 +94,12 @@ export async function generateWithJobApi(
   const { payload: submission, diagnostic: submissionDiagnostic } = await readImageResponse(submitted, 'job-submit', `${base}/jobs`, options.providerKey || authToken);
   if (!submitted.ok) {
     const detail = safeDetail(submission?.error?.detail || submission?.error?.message);
-    throw Object.assign(new Error(detail), { jobStatus: submitted.status, diagnostic: submissionDiagnostic });
+    throw Object.assign(new Error(detail), {
+      jobStatus: submission?.error?.status || submitted.status,
+      errorCode: submission?.error?.message || '',
+      errorSource: submission?.error?.source || 'site',
+      diagnostic: submissionDiagnostic,
+    });
   }
   const jobId = typeof submission?.jobId === 'string' ? submission.jobId : '';
   const jobToken = typeof submission?.jobToken === 'string' ? submission.jobToken : '';
@@ -122,12 +127,21 @@ export async function generateWithJobApi(
       const job = payload as JobStatus | null;
       if (!response.ok) {
         const detail = safeDetail(job?.error?.detail || job?.error?.message);
-        throw Object.assign(new Error(detail), { jobStatus: response.status, diagnostic });
+        throw Object.assign(new Error(detail), {
+          jobStatus: job?.error?.status || response.status,
+          errorCode: job?.error?.message || '',
+          errorSource: job?.error?.source || 'site',
+          diagnostic,
+        });
       }
       if (job?.status === 'succeeded' && typeof job.result === 'string') return job.result;
       if (job?.status === 'failed') {
         const detail = safeDetail(job.error?.detail || job.error?.message);
-        throw Object.assign(new Error(detail), { jobStatus: job.error?.status || 502 });
+        throw Object.assign(new Error(detail), {
+          jobStatus: job.error?.status || 502,
+          errorCode: job.error?.message || '',
+          errorSource: job.error?.source || 'site',
+        });
       }
     }
   } finally {
