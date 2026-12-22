@@ -11,7 +11,7 @@
 
 | 工具 | 说明 | 额度 |
 |---|---|---|
-| `search_references` | 按 kind/关键词/分类搜素材库（含 MCP 素材） | 不消耗 |
+| `search_references` | 按 kind/关键词/分类搜素材库（含 MCP 与网页保存的「我的素材」） | 不消耗 |
 | `generate_image` | 姿势+服饰+人物三参考生成；参考可为编号/本地路径(stdio)/URL/base64；`wait` 默认等完成并返回图片，`save_to` 仅 stdio | 1 次/日额度，失败回补 |
 | `extract_costume` / `extract_pose` | 从图片提取服饰素材 / 素体姿势 | 1 次 |
 | `get_job` | 查任务状态与结果 | 不消耗 |
