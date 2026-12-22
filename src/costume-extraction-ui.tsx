@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Check, ImagePlus, LoaderCircle, PersonStanding, Shirt, Sparkles, X } from 'lucide-react';
+import { ArrowRight, Bookmark, Check, ImagePlus, LoaderCircle, PersonStanding, Shirt, Sparkles, X } from 'lucide-react';
 import { Modal } from './ui';
 import { studioCopy } from './studio-copy';
 import { generationCopy } from './generation-copy';
@@ -29,6 +29,8 @@ export function ExtractionDialog({
   onConfirm,
   onUseOriginal,
   onClose,
+  onSaveAsset,
+  savedAssetFiles,
 }: {
   lang: Lang;
   kind?: 'costume' | 'pose';
@@ -41,6 +43,8 @@ export function ExtractionDialog({
   onConfirm: () => void;
   onUseOriginal: () => void;
   onClose: () => void;
+  onSaveAsset?: (file: File) => void;
+  savedAssetFiles?: Map<File, string>;
 }) {
   const t = studioCopy[lang];
   const c =
@@ -191,6 +195,28 @@ export function ExtractionDialog({
       )}
       <p className="costume-extraction-note">{c.hint}</p>
       <div className="costume-extraction-footer">
+        {onSaveAsset && file && (
+          <button
+            type="button"
+            className="secondary-button"
+            disabled={loading || savedAssetFiles?.has(file)}
+            onClick={() => onSaveAsset(file)}
+          >
+            {savedAssetFiles?.has(file) ? <Check size={15} /> : <Bookmark size={15} />}
+            {savedAssetFiles?.has(file) ? t.savedToLibrary : `${t.saveToLibrary} (${t.extractionInput})`}
+          </button>
+        )}
+        {onSaveAsset && result && (
+          <button
+            type="button"
+            className="secondary-button"
+            disabled={loading || savedAssetFiles?.has(result)}
+            onClick={() => onSaveAsset(result)}
+          >
+            {savedAssetFiles?.has(result) ? <Check size={15} /> : <Bookmark size={15} />}
+            {savedAssetFiles?.has(result) ? t.savedToLibrary : `${t.saveToLibrary} (${t.extractionOutput})`}
+          </button>
+        )}
         <button type="button" className="secondary-button" disabled={!file || loading} onClick={onUseOriginal}>
           {c.useOriginal}
         </button>

@@ -66,6 +66,14 @@ import {
   storageSet,
 } from './library';
 import { resolveCustomAssets } from './custom-assets';
+import {
+  defaultAssetTitle,
+  deleteLibraryAsset,
+  isMineAsset,
+  renameLibraryAsset,
+  saveAssetToLibrary,
+} from './asset-library';
+import { getSiteToken } from './generation';
 import { ReferenceFilters, ReferenceBadges, CategoryFilter } from './reference-filters';
 import { FilterSelect } from './filter-select';
 import type { Sort, View } from './library';
@@ -120,7 +128,9 @@ export default function App() {
       ? 'custom'
       : initialParams.get('collection') === 'builtin'
         ? 'builtin'
-        : 'all',
+        : initialParams.get('collection') === 'mine'
+          ? 'mine'
+          : 'all',
   );
   const [tag, setTag] = useState(readTagFilters(initialParams).tag);
   const [style, setStyle] = useState(readTagFilters(initialParams).style);
@@ -168,6 +178,19 @@ export default function App() {
   const [selectedId, setSelectedId] = useState<string | null>(initialParams.get('item'));
   const [detailAngle, setDetailAngle] = useState(initialParams.get('detailAngle') || angle);
   const [toast, setToast] = useState('');
+  const [saveAssetDialog, setSaveAssetDialog] = useState<{
+    file: File;
+    kind: Kind;
+    source: 'slot' | 'extraction';
+  } | null>(null);
+  const [saveAssetTitle, setSaveAssetTitle] = useState('');
+  const [saveAssetKeywords, setSaveAssetKeywords] = useState('');
+  const [saveAssetBusy, setSaveAssetBusy] = useState(false);
+  const [saveAssetError, setSaveAssetError] = useState('');
+  const [savedAssetFiles, setSavedAssetFiles] = useState<Map<File, string>>(new Map());
+  const [renameDialog, setRenameDialog] = useState<{ id: string; title: string } | null>(null);
+  const [deleteDialog, setDeleteDialog] = useState<{ id: string; title: string } | null>(null);
+  const [assetManageBusy, setAssetManageBusy] = useState(false);
   const [downloadBusy, setDownloadBusy] = useState(false);
   const downloadController = useRef<AbortController | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -329,6 +352,107 @@ export default function App() {
     clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setToast(''), 2600);
   }, []);
+  const refreshCatalog = useCallback(async () => {
+    try {
+      const base = import.meta.env.BASE_URL;
+      const response = await fetch(`${base}data/catalog.json`, { cache: 'no-cache' });
+      if (!response.ok) return;
+      const data = (await response.json()) as Catalog;
+      if (!data.items?.length || !data.stats) return;
+      const baseCatalog = resolveCustomAssets(data);
+      const models = await loadModels(new AbortController().signal).catch(() => null);
+      if (models) {
+        try {
+          setCatalog(mergeModels(baseCatalog, models));
+          return;
+        } catch {
+          /* fall through to plain catalog */
+        }
+      }
+      setCatalog(baseCatalog);
+    } catch {
+      /* 保存已成功，目录刷新失败时手动刷新页面即可 */
+    }
+  }, []);
+  function openSaveAsset(file: File, kind: Kind, source: 'slot' | 'extraction') {
+    if (!getSiteToken()) {
+      notify(studioCopy[lang].saveAssetLoginRequired);
+      setPanel('settings');
+      return;
+    }
+    setSaveAssetTitle(defaultAssetTitle(kind, lang));
+    setSaveAssetKeywords('');
+    setSaveAssetError('');
+    setSaveAssetDialog({ file, kind, source });
+  }
+  async function confirmSaveAsset() {
+    if (!saveAssetDialog || saveAssetBusy || !saveAssetTitle.trim()) return;
+    setSaveAssetBusy(true);
+    setSaveAssetError('');
+    try {
+      const asset = await saveAssetToLibrary({
+        file: saveAssetDialog.file,
+        kind: saveAssetDialog.kind,
+        title: saveAssetTitle,
+        keywords: saveAssetKeywords,
+      });
+      setSavedAssetFiles((old) => new Map(old).set(saveAssetDialog.file, asset.id));
+      setSaveAssetDialog(null);
+      notify(studioCopy[lang].saveAssetDone);
+      await refreshCatalog();
+      if (saveAssetDialog.source === 'slot') {
+        // 槽位切换为库内素材，后续生成与历史恢复都走素材引用。
+        if (saveAssetDialog.kind === 'pose') setPoseReference(null);
+        if (saveAssetDialog.kind === 'costume') setCostumeReference(null);
+        if (saveAssetDialog.kind === 'character') setCharacterReference(null);
+        setBoard((old) => ({ ...old, [saveAssetDialog.kind]: asset.id }));
+      }
+    } catch (error) {
+      setSaveAssetError(
+        error instanceof Error && error.message === 'login_required'
+          ? studioCopy[lang].saveAssetLoginRequired
+          : studioCopy[lang].saveAssetFailed,
+      );
+    } finally {
+      setSaveAssetBusy(false);
+    }
+  }
+  async function confirmRenameAsset() {
+    if (!renameDialog || assetManageBusy || !renameDialog.title.trim()) return;
+    setAssetManageBusy(true);
+    try {
+      await renameLibraryAsset(renameDialog.id, renameDialog.title);
+      setRenameDialog(null);
+      notify(studioCopy[lang].renameAssetDone);
+      await refreshCatalog();
+    } catch {
+      notify(studioCopy[lang].assetManageFailed);
+    } finally {
+      setAssetManageBusy(false);
+    }
+  }
+  async function confirmDeleteAsset() {
+    if (!deleteDialog || assetManageBusy) return;
+    setAssetManageBusy(true);
+    try {
+      await deleteLibraryAsset(deleteDialog.id);
+      setSaved((old) => old.filter((id) => id !== deleteDialog.id));
+      setBoard((old) => {
+        const next = { ...old };
+        for (const kind of ['pose', 'costume', 'character'] as const)
+          if (next[kind] === deleteDialog.id) next[kind] = undefined;
+        return next;
+      });
+      setDeleteDialog(null);
+      setSelectedId(null);
+      notify(studioCopy[lang].deleteAssetDone);
+      await refreshCatalog();
+    } catch {
+      notify(studioCopy[lang].assetManageFailed);
+    } finally {
+      setAssetManageBusy(false);
+    }
+  }
   const items = useMemo(
     () => (catalog?.items || []).map((item) => (poseDepth ? withPoseDepth(item) : item)),
     [catalog, poseDepth],
@@ -419,7 +543,12 @@ export default function App() {
       ? [
           {
             key: 'collection',
-            label: collection === 'custom' ? t.customCollection : t.builtinCollection,
+            label:
+              collection === 'custom'
+                ? t.customCollection
+                : collection === 'mine'
+                  ? t.mineCollection
+                  : t.builtinCollection,
             clear: () => setCollection('all'),
           },
         ]
@@ -1574,6 +1703,8 @@ export default function App() {
               setExtractionKind(kind);
               setExtractionDialogOpen(true);
             }}
+            onSaveAsset={(file, kind) => openSaveAsset(file, kind, 'slot')}
+            savedAssetFiles={savedAssetFiles}
             onSettings={() => setPanel('settings')}
             onRun={(references, prompt, options) => void runGeneration(references, prompt, options)}
             onCancel={cancelGeneration}
@@ -1770,6 +1901,26 @@ export default function App() {
                   <Copy size={16} />
                 </button>
               </div>
+              {isMineAsset(selected) && (
+                <div className="detail-action-row">
+                  <button
+                    className="secondary-button"
+                    onClick={() =>
+                      setRenameDialog({ id: selected.id, title: selected.title[lang] })
+                    }
+                  >
+                    {studioCopy[lang].renameAsset}
+                  </button>
+                  <button
+                    className="secondary-button"
+                    onClick={() =>
+                      setDeleteDialog({ id: selected.id, title: selected.title[lang] })
+                    }
+                  >
+                    {studioCopy[lang].deleteAsset}
+                  </button>
+                </div>
+              )}
               <a
                 className="original-link"
                 href={variant.original}
@@ -1805,6 +1956,8 @@ export default function App() {
               void applyReferenceFile(extractedFile, extractionKind);
           }}
           onClose={cancelExtraction}
+          onSaveAsset={(file) => openSaveAsset(file, extractionKind, 'extraction')}
+          savedAssetFiles={savedAssetFiles}
         />
       )}
       {panel === 'settings' && (
@@ -1983,6 +2136,136 @@ export default function App() {
           <div className="domain-notice-actions">
             <a className="primary-button" href={newDomainUrl} onClick={dismissDomainNotice}>{lang === 'zh' ? '前往新站' : 'Visit new site'}<ExternalLink size={16} /></a>
             <button className="text-action" onClick={dismissDomainNotice}>{lang === 'zh' ? '暂时留在这里' : 'Stay here for now'}</button>
+          </div>
+        </Modal>
+      )}
+      {saveAssetDialog && (
+        <Modal
+          onClose={() => !saveAssetBusy && setSaveAssetDialog(null)}
+          label={studioCopy[lang].saveAssetTitle}
+          className="about-modal"
+        >
+          <div className="panel-heading">
+            <h2>{studioCopy[lang].saveAssetTitle}</h2>
+            <button
+              className="icon-button"
+              aria-label={t.close}
+              onClick={() => setSaveAssetDialog(null)}
+            >
+              <X size={22} />
+            </button>
+          </div>
+          <p>{studioCopy[lang].saveAssetHint}</p>
+          <label className="asset-save-field">
+            <span>{studioCopy[lang].assetTitleLabel}</span>
+            <input
+              value={saveAssetTitle}
+              maxLength={120}
+              onChange={(event) => setSaveAssetTitle(event.target.value)}
+            />
+          </label>
+          <label className="asset-save-field">
+            <span>{studioCopy[lang].assetKeywordsLabel}</span>
+            <input
+              value={saveAssetKeywords}
+              maxLength={500}
+              placeholder={studioCopy[lang].assetKeywordsHint}
+              onChange={(event) => setSaveAssetKeywords(event.target.value)}
+            />
+          </label>
+          {saveAssetError && (
+            <p className="studio-inline-error" role="alert">
+              {saveAssetError}
+            </p>
+          )}
+          <div className="domain-notice-actions">
+            <button
+              className="primary-button"
+              disabled={saveAssetBusy || !saveAssetTitle.trim()}
+              onClick={() => void confirmSaveAsset()}
+            >
+              {saveAssetBusy
+                ? studioCopy[lang].saveAssetSaving
+                : studioCopy[lang].saveAssetConfirm}
+            </button>
+            <button className="text-action" onClick={() => setSaveAssetDialog(null)}>
+              {studioCopy[lang].saveAssetCancel}
+            </button>
+          </div>
+        </Modal>
+      )}
+      {renameDialog && (
+        <Modal
+          onClose={() => !assetManageBusy && setRenameDialog(null)}
+          label={studioCopy[lang].renameAsset}
+          className="about-modal"
+        >
+          <div className="panel-heading">
+            <h2>{studioCopy[lang].renameAsset}</h2>
+            <button
+              className="icon-button"
+              aria-label={t.close}
+              onClick={() => setRenameDialog(null)}
+            >
+              <X size={22} />
+            </button>
+          </div>
+          <label className="asset-save-field">
+            <span>{studioCopy[lang].assetTitleLabel}</span>
+            <input
+              value={renameDialog.title}
+              maxLength={120}
+              onChange={(event) =>
+                setRenameDialog({ ...renameDialog, title: event.target.value })
+              }
+            />
+          </label>
+          <div className="domain-notice-actions">
+            <button
+              className="primary-button"
+              disabled={assetManageBusy || !renameDialog.title.trim()}
+              onClick={() => void confirmRenameAsset()}
+            >
+              {studioCopy[lang].saveAssetConfirm}
+            </button>
+            <button className="text-action" onClick={() => setRenameDialog(null)}>
+              {studioCopy[lang].saveAssetCancel}
+            </button>
+          </div>
+        </Modal>
+      )}
+      {deleteDialog && (
+        <Modal
+          onClose={() => !assetManageBusy && setDeleteDialog(null)}
+          label={studioCopy[lang].deleteAsset}
+          className="about-modal"
+        >
+          <div className="panel-heading">
+            <h2>{studioCopy[lang].deleteAsset}</h2>
+            <button
+              className="icon-button"
+              aria-label={t.close}
+              onClick={() => setDeleteDialog(null)}
+            >
+              <X size={22} />
+            </button>
+          </div>
+          <p>
+            {deleteDialog.title}
+            <br />
+            {studioCopy[lang].deleteAssetConfirm}
+          </p>
+          <div className="domain-notice-actions">
+            <button
+              className="primary-button"
+              disabled={assetManageBusy}
+              onClick={() => void confirmDeleteAsset()}
+            >
+              {studioCopy[lang].deleteAsset}
+            </button>
+            <button className="text-action" onClick={() => setDeleteDialog(null)}>
+              {studioCopy[lang].saveAssetCancel}
+            </button>
           </div>
         </Modal>
       )}

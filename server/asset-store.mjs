@@ -173,16 +173,17 @@ export class AssetStore {
 // 转前端 Reference 格式。imagePath 为同源相对路径，前端 <img> 与生成提交都走它。
 export function assetToReference(asset) {
   const image = `api/assets/${asset.id}/image`;
-  const categoryId = asset.category || 'mcp';
+  const categoryId = asset.category || 'mine';
   return {
     id: asset.id,
     kind: asset.kind,
     code: asset.id.slice(0, 12).toUpperCase(),
     title: asset.title,
-    category: { id: categoryId, zh: asset.category || 'MCP 素材', en: asset.category || 'MCP assets' },
-    series: { zh: 'MCP 素材库', en: 'MCP asset library' },
+    category: { id: categoryId, zh: asset.category || '我的素材', en: asset.category || 'My assets' },
+    series: { zh: '我的素材库', en: 'My asset library' },
     extended: false,
     source: 'mcp',
+    collection: 'mine',
     keywords: {
       zh: [asset.title.zh, asset.keywords.zh, ...asset.tags].filter(Boolean).join(' '),
       en: [asset.title.en, asset.keywords.en, ...asset.tags].filter(Boolean).join(' '),

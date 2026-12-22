@@ -100,6 +100,7 @@ export function matchesQuery(item: Reference, query: string): boolean {
     item.series.en,
     ...(item.country ? [item.country.id, item.country.zh, item.country.en] : []),
     ...(item.collection === 'custom' ? ['自建扩展', 'Custom'] : []),
+    ...(item.collection === 'mine' || item.source === 'mcp' ? ['我的素材', 'My assets'] : []),
     ...(item.tags || []).flatMap((tag) => [tag.id, tag.zh, tag.en]),
   ]
     .join(' ')
@@ -111,7 +112,11 @@ export function matchesQuery(item: Reference, query: string): boolean {
 export function matchesExtension(item: Reference, collection: string, tag: string): boolean {
   return (
     (collection === 'all' ||
-      (collection === 'custom' ? item.collection === 'custom' : !item.collection)) &&
+      (collection === 'custom'
+        ? item.collection === 'custom'
+        : collection === 'mine'
+          ? item.collection === 'mine' || item.source === 'mcp'
+          : !item.collection && item.source !== 'mcp')) &&
     (tag === 'all' || !!item.tags?.some((value) => value.id === tag))
   );
 }

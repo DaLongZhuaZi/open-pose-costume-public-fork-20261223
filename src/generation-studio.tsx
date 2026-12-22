@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
+  Bookmark,
   Check,
   Clock3,
   Download,
@@ -424,6 +425,8 @@ export function GenerationStudio({
   onAngle,
   onUpload,
   onOpenExtractionUpload,
+  onSaveAsset,
+  savedAssetFiles,
   onSettings,
   onRun,
   onCancel,
@@ -445,6 +448,8 @@ export function GenerationStudio({
   onAngle: (angle: string) => void;
   onUpload: (file: File, kind: Kind) => void;
   onOpenExtractionUpload: (kind: 'costume' | 'pose') => void;
+  onSaveAsset: (file: File, kind: Kind) => void;
+  savedAssetFiles: Map<File, string>;
   onSettings: () => void;
   onRun: (
     references: ImageReference[],
@@ -851,6 +856,20 @@ export function GenerationStudio({
                         <ImagePlus size={12} />
                         {kind === 'costume' ? t.uploadCostume : kind === 'pose' ? t.uploadPose : t.upload}
                       </button>
+                      {ref && 'file' in ref && (
+                        <button
+                          className="studio-upload-button studio-save-asset-button"
+                          disabled={loading || savedAssetFiles.has(ref.file)}
+                          onClick={() => onSaveAsset(ref.file, kind)}
+                        >
+                          {savedAssetFiles.has(ref.file) ? (
+                            <Check size={12} />
+                          ) : (
+                            <Bookmark size={12} />
+                          )}
+                          {savedAssetFiles.has(ref.file) ? t.savedToLibrary : t.saveToLibrary}
+                        </button>
+                      )}
                     </>
                   )}
                 </div>

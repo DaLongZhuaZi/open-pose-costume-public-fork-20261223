@@ -106,6 +106,7 @@ export function ReferenceFilters({
               ['all', t.allCollections],
               ['builtin', t.builtinCollection],
               ['custom', t.customCollection],
+              ['mine', t.mineCollection],
             ].map(([key, label]) => ({
               value: key,
               label,
@@ -192,10 +193,13 @@ export function ReferenceFilters({
 }
 
 export function ReferenceBadges({ item, lang }: { item: Reference; lang: Lang }) {
-  if (!item.collection && !item.tags?.length && !item.country) return null;
+  if (!item.collection && item.source !== 'mcp' && !item.tags?.length && !item.country) return null;
   return (
     <div className="reference-badges">
       {item.collection === 'custom' && <span>{copy[lang].customCollection}</span>}
+      {(item.collection === 'mine' || item.source === 'mcp') && (
+        <span>{copy[lang].mineCollection}</span>
+      )}
       {item.tags?.map((tag) => (
         <span key={tag.id}>{referenceTagLabel(tag.id, lang, tag[lang])}</span>
       ))}

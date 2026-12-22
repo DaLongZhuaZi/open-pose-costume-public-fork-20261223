@@ -20,6 +20,7 @@ export const copy = {
     allCollections: '全部素材',
     builtinCollection: '基础素材',
     customCollection: '自建扩展',
+    mineCollection: '我的素材',
     tag: '人物标签',
     allTags: '不限人物',
     customUsageNotice:
@@ -210,6 +211,7 @@ export const copy = {
     allCollections: 'All references',
     builtinCollection: 'Original library',
     customCollection: 'Custom',
+    mineCollection: 'My assets',
     tag: 'Subject tag',
     allTags: 'Any subject',
     customUsageNotice:

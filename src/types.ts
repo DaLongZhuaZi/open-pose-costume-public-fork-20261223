@@ -22,7 +22,7 @@ export interface Reference {
   extended: boolean;
   keywords: Localized;
   source: string;
-  collection?: 'custom';
+  collection?: 'custom' | 'mine';
   tags?: (Localized & { id: string })[];
   country?: Localized & { id: string };
   portrait?: { section: 'face' | 'styling'; hair: string };

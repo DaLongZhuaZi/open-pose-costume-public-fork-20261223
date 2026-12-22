@@ -220,3 +220,53 @@ test('stdio MCP protocol: initialize/tools/list/search/extract with local file',
   assert.match(replies[3].result.content[0].text, /succeeded/);
   assert.ok(existsSync(saveTo) && readFileSync(saveTo).length > 0);
 });
+
+test('web asset REST: site login, multipart save, catalog mine, rename, delete', async () => {
+  const makeForm = () => {
+    const form = new FormData();
+    form.set('image', new Blob([pngBytes], { type: 'image/png' }), 'dress.png');
+    form.set('kind', 'costume');
+    form.set('title', '我的服饰 12-22');
+    form.set('keywords', '红色 夏日');
+    return form;
+  };
+  assert.equal((await fetch(`${base}/api/assets`, { method: 'POST', body: makeForm() })).status, 401);
+  const login = await fetch(`${base}/api/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password: 'test-password' }),
+  });
+  assert.equal(login.status, 200);
+  const { token } = await login.json();
+  const auth = { Authorization: `Bearer ${token}` };
+
+  const created = await fetch(`${base}/api/assets`, { method: 'POST', headers: auth, body: makeForm() });
+  assert.equal(created.status, 201);
+  const asset = await created.json();
+  assert.match(asset.id, /^mcp-/);
+  assert.equal(asset.title.zh, '我的服饰 12-22');
+
+  const list = await (await fetch(`${base}/api/assets?kind=costume&keyword=夏日`, { headers: auth })).json();
+  assert.equal(list.items.length, 1);
+
+  let catalog = await (await fetch(`${base}/data/catalog.json`)).json();
+  const entry = catalog.items.find((item) => item.id === asset.id);
+  assert.ok(entry, 'catalog contains web asset');
+  assert.equal(entry.collection, 'mine');
+  assert.equal(entry.category.zh, '我的素材');
+  assert.equal((await fetch(`${base}/api/assets/${asset.id}/image`)).status, 200);
+
+  const renamed = await fetch(`${base}/api/assets/${asset.id}`, {
+    method: 'PATCH',
+    headers: { ...auth, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title: '夏日红裙' }),
+  });
+  assert.equal(renamed.status, 200);
+  catalog = await (await fetch(`${base}/data/catalog.json`)).json();
+  assert.equal(catalog.items.find((item) => item.id === asset.id).title.zh, '夏日红裙');
+
+  assert.equal((await fetch(`${base}/api/assets/${asset.id}`, { method: 'DELETE', headers: auth })).status, 200);
+  catalog = await (await fetch(`${base}/data/catalog.json`)).json();
+  assert.equal(catalog.items.find((item) => item.id === asset.id), undefined);
+  assert.equal((await fetch(`${base}/api/assets/${asset.id}/image`)).status, 404);
+});

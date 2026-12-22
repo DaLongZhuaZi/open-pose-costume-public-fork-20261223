@@ -5457,3 +5457,7 @@ dialog::backdrop {
 .studio-history-tools { display: flex; gap: 8px; margin: 8px 0; }
 .studio-history-placeholder { display: grid; place-items: center; min-height: 120px; opacity: .7; }
 .studio-history-error { color: #c0392b; white-space: normal; }
+
+.asset-save-field { display: grid; gap: 6px; margin: 12px 0; font-size: 13px; }
+.asset-save-field input { padding: 9px 11px; border: 1px solid var(--border, #ddd); border-radius: 8px; background: transparent; color: inherit; font: inherit; }
+.studio-save-asset-button:disabled { opacity: .65; }

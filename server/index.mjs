@@ -549,6 +549,56 @@ async function validateAssetImage(bytes) {
   }
 }
 
+// 网页保存素材走 multipart：文本字段 + image 文件；JSON（image_url/base64）保留给 MCP。
+async function readMultipartForm(request) {
+  const contentType = request.headers['content-type'] || '';
+  if (!/^multipart\/form-data;\s*boundary=/i.test(contentType)) return null;
+  const body = await readRequest(request);
+  const webRequest = new Request('http://localhost/api/assets', {
+    method: 'POST',
+    headers: { 'Content-Type': contentType },
+    body,
+  });
+  return webRequest.formData().catch(() => {
+    throw new ApiError(400, 'invalid_multipart');
+  });
+}
+
+function formText(form, name) {
+  const value = form.get(name);
+  return typeof value === 'string' ? value : undefined;
+}
+
+async function assetInputFromRequest(request) {
+  const form = await readMultipartForm(request);
+  if (!form) {
+    const body = await readJsonBody(request);
+    return { fields: body, image: await assetImageFromBody(body) };
+  }
+  const file = form.get('image');
+  let image = null;
+  if (file && typeof file !== 'string' && file.size) {
+    if (file.size > MAX_UPLOAD_BYTES)
+      throw new ApiError(413, 'image_too_large', '素材图片超过 10MB。');
+    image = await validateAssetImage(Buffer.from(new Uint8Array(await file.arrayBuffer())));
+  }
+  return {
+    fields: {
+      kind: formText(form, 'kind'),
+      title: formText(form, 'title'),
+      title_en: formText(form, 'title_en'),
+      keywords: formText(form, 'keywords'),
+      keywords_en: formText(form, 'keywords_en'),
+      category: formText(form, 'category'),
+      tags: formText(form, 'tags'),
+      enabled: formText(form, 'enabled') === undefined
+        ? undefined
+        : formText(form, 'enabled') === 'true',
+    },
+    image,
+  };
+}
+
 async function assetImageFromBody(body) {
   if (body.image_base64) {
     const bytes = Buffer.from(String(body.image_base64).replace(/^data:[^;]+;base64,/, ''), 'base64');
@@ -613,9 +663,8 @@ async function assetsRoute(request, response, url) {
     });
   }
   if (request.method === 'POST' && url.pathname === '/api/assets') {
-    const body = await readJsonBody(request);
-    const image = await assetImageFromBody(body);
-    if (!image) throw new ApiError(400, 'image_required', '缺少素材图片（image_url 或 image_base64）。');
+    const { fields: body, image } = await assetInputFromRequest(request);
+    if (!image) throw new ApiError(400, 'image_required', '缺少素材图片（multipart image 文件、image_url 或 image_base64）。');
     let asset;
     try {
       asset = assetStore.add({
@@ -638,8 +687,7 @@ async function assetsRoute(request, response, url) {
     return json(response, 200, asset);
   }
   if (request.method === 'PATCH') {
-    const body = await readJsonBody(request);
-    const image = await assetImageFromBody(body);
+    const { fields: body, image } = await assetInputFromRequest(request);
     let asset;
     try {
       asset = assetStore.update(id, {
