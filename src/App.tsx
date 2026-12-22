@@ -1245,14 +1245,6 @@ export default function App() {
           </span>
           <span>{t.mobileSaved}</span>
         </button>
-        <button
-          className={projectOpen ? 'active' : ''}
-          aria-current={projectOpen ? 'page' : undefined}
-          onClick={() => setPanel('project')}
-        >
-          <Info size={21} strokeWidth={panel === 'project' ? 2.4 : 1.9} />
-          <span>{t.projectAboutShort}</span>
-        </button>
       </nav>
 
       <div className="workspace">
@@ -2084,6 +2076,13 @@ export default function App() {
           </p>
           <p>{t.aboutRights}</p>
           <p>{t.aboutCaveat}</p>
+          <p>
+            <button type="button" className="social-link sidebar-about" onClick={() => setPanel('project')}>
+              <Info size={16} />
+              <span>{t.projectAbout}</span>
+              <ChevronRight size={14} />
+            </button>
+          </p>
         </Modal>
       )}
       {panel === 'project' && (

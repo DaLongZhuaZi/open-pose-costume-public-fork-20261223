@@ -26,6 +26,11 @@ import type { ImageConfig } from './generation';
 import { generationCopy } from './generation-copy';
 import {
   ANALYSIS_LANE_KEYS,
+  analysisRunCost,
+  initialAnalysisSelection,
+  pendingAnalysisLanes,
+  selectedLaneKeys,
+  toggleAnalysisSelection,
   ANALYSIS_SAVE_TARGET,
   anyLaneRunning,
   initialAnalysisLanes,
@@ -38,18 +43,25 @@ import {
   laneSucceeded,
   unsavedSuccessLanes,
 } from './image-analysis';
-import type { AnalysisLaneKey, AnalysisLanes } from './image-analysis';
+import type { AnalysisLaneKey, AnalysisLanes, AnalysisSelection } from './image-analysis';
 import type { Kind, Lang } from './types';
 
 const copy = {
   zh: {
     title: '一图解析',
-    intro: '上传一张人物图片，同时解析出服装、姿势与身材描述，分别保存到素材库或直接应用到一键生图。',
+    intro: '上传一张人物图片，勾选要解析的项目（服装、姿势、身材描述可单选也可多选），分别保存到素材库或直接应用到一键生图。',
     uploadTitle: '上传人物图片',
     uploadHint: '点击选择，或拖拽、粘贴图片。支持 PNG、JPG、WebP，最大 10 MB。',
     replace: '更换图片',
     start: '开始解析',
-    quota: '三路同时开始解析，共消耗 3 次每日额度（服装提取 1 + 姿势提取 1 + 身材描述 1），失败各自自动回补。服装与姿势提取在本站串行执行（避免上游并发限制），后一路会显示排队中。',
+    selectLabel: '解析项目',
+    selectAtLeastOne: '至少选择一项再开始解析。',
+    notSelected: '未选择',
+    reanalyze: '重新解析',
+    quota: (count: number) =>
+      count > 0
+        ? `本次解析 ${count} 项，共消耗 ${count} 次每日额度（每项 1 次），失败各自自动回补。已解析成功的项目不会重复解析、不重复扣额度；服装与姿势提取在本站串行执行，后一路会显示排队中。`
+        : '已选项目均已解析完成，不再消耗额度。勾选新项目可补解析，或在卡片上点重新解析。',
     loginRequired: '请先登录本站后再解析（在生图设置里登录）。',
     invalid: '图片无效：仅支持 PNG、JPG、WebP，最大 10 MB。',
     lanes: {
@@ -84,13 +96,19 @@ const copy = {
   en: {
     title: 'Analyze one image',
     intro:
-      'Upload one character image and extract its outfit, pose and body description in parallel. Save each result to its library or apply it to the studio.',
+      'Upload one character image and tick what to analyze (outfit, pose and body description, one or several). Save each result to its library or apply it to the studio.',
     uploadTitle: 'Upload a character image',
     uploadHint: 'Click to choose, or drag and paste. PNG, JPG or WebP, up to 10 MB.',
     replace: 'Replace image',
     start: 'Start analysis',
-    quota:
-      'The three lanes start together and use 3 daily credits in total (outfit 1 + pose 1 + body description 1). Failures are refunded individually. Outfit and pose extraction run serially on this site to avoid upstream concurrency limits; the later lane shows as queued.',
+    selectLabel: 'Analyze',
+    selectAtLeastOne: 'Select at least one item to start.',
+    notSelected: 'Not selected',
+    reanalyze: 'Re-analyze',
+    quota: (count: number) =>
+      count > 0
+        ? `This run analyzes ${count} item${count > 1 ? 's' : ''} and uses ${count} daily credit${count > 1 ? 's' : ''} (1 per item). Failures are refunded individually. Items already analyzed are not re-run or re-charged; outfit and pose extraction run serially, so the later lane shows as queued.`
+        : 'All selected items are already analyzed, so no credits will be used. Tick a new item to analyze it, or re-analyze from its card.',
     loginRequired: 'Please log in to this site before analyzing (in generation settings).',
     invalid: 'Invalid image: PNG, JPG or WebP only, up to 10 MB.',
     lanes: {
@@ -150,6 +168,7 @@ export function ImageAnalysisPage({
   const [sourcePreview, setSourcePreview] = useState('');
   const [sourceError, setSourceError] = useState('');
   const [lanes, setLanes] = useState<AnalysisLanes>(initialAnalysisLanes);
+  const [selection, setSelection] = useState<AnalysisSelection>(initialAnalysisSelection);
   const [resultFiles, setResultFiles] = useState<Partial<Record<'costume' | 'pose', File>>>({});
   const [resultPreviews, setResultPreviews] = useState<Partial<Record<'costume' | 'pose', string>>>({});
   const [descriptionText, setDescriptionText] = useState('');
@@ -262,6 +281,12 @@ export function ImageAnalysisPage({
 
   function startAll() {
     if (!source) return;
+    const pending = pendingAnalysisLanes(selection, lanes);
+    if (!selectedLaneKeys(selection).length) {
+      notify(t.selectAtLeastOne);
+      return;
+    }
+    if (!pending.length) return;
     if (!getSiteToken()) {
       notify(t.loginRequired);
       onLoginRequired();
@@ -274,9 +299,9 @@ export function ImageAnalysisPage({
       onLoginRequired();
       return;
     }
-    const id = ++runId.current;
-    // 三路并行、互不阻塞。
-    for (const key of ANALYSIS_LANE_KEYS) void runLane(key, source, id);
+    const id = runId.current;
+    // 只跑选中且未成功的路（补解析不重复已完成项），各路互不阻塞。
+    for (const key of pending) void runLane(key, source, id);
   }
 
   function retryLane(key: AnalysisLaneKey) {
@@ -335,7 +360,7 @@ export function ImageAnalysisPage({
   }
 
   async function saveAll() {
-    const pending = unsavedSuccessLanes(lanes);
+    const pending = unsavedSuccessLanes(lanes, selection);
     if (!pending.length || saveAllBusy) return;
     setSaveAllBusy(true);
     let allOk = true;
@@ -358,7 +383,9 @@ export function ImageAnalysisPage({
     notify(t.applied);
   }
 
-  const unsaved = unsavedSuccessLanes(lanes);
+  const unsaved = unsavedSuccessLanes(lanes, selection);
+  const selectedCount = selectedLaneKeys(selection).length;
+  const runCost = analysisRunCost(selection, lanes);
 
   return (
     <section
@@ -412,10 +439,31 @@ export function ImageAnalysisPage({
           }}
         />
         <div className="analyze-actions">
+          <fieldset className="analyze-select" aria-label={t.selectLabel}>
+            <legend>{t.selectLabel}</legend>
+            {ANALYSIS_LANE_KEYS.map((key) => {
+              const Icon = laneIcons[key];
+              return (
+                <label
+                  key={key}
+                  className={`analyze-select-item ${selection[key] ? 'selected' : ''}`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={selection[key]}
+                    disabled={lanes[key].status === 'running'}
+                    onChange={() => setSelection((old) => toggleAnalysisSelection(old, key))}
+                  />
+                  <Icon size={15} />
+                  <span>{t.lanes[key]}</span>
+                </label>
+              );
+            })}
+          </fieldset>
           <button
             type="button"
             className="primary-button"
-            disabled={!source || anyLaneRunning(lanes)}
+            disabled={!source || anyLaneRunning(lanes) || !selectedCount || !runCost}
             onClick={startAll}
           >
             {anyLaneRunning(lanes) ? (
@@ -435,7 +483,7 @@ export function ImageAnalysisPage({
             {t.saveAll}
             {unsaved.length ? ` (${unsaved.length})` : ''}
           </button>
-          <p className="analyze-quota">{t.quota}</p>
+          <p className="analyze-quota">{selectedCount ? t.quota(runCost) : t.selectAtLeastOne}</p>
           {sourceError && (
             <p className="studio-inline-error" role="alert">
               {sourceError}
@@ -449,12 +497,14 @@ export function ImageAnalysisPage({
           const Icon = laneIcons[key];
           const preview = key === 'description' ? '' : resultPreviews[key];
           return (
-            <article className="analyze-card" key={key} aria-label={t.lanes[key]}>
+            <article className={`analyze-card ${selection[key] ? '' : 'analyze-card-unselected'}`} key={key} aria-label={t.lanes[key]}>
               <header>
                 <Icon size={18} />
                 <strong>{t.lanes[key]}</strong>
                 <span className={`analyze-status analyze-status-${lane.status}`}>
-                  {lane.status === 'running'
+                  {!selection[key] && lane.status !== 'success'
+                    ? t.notSelected
+                    : lane.status === 'running'
                     ? `${lane.phase === 'queued' ? t.queued : lane.phase === 'retrying' ? t.retrying : t.running} ${laneElapsedSeconds(lane)}${t.seconds}`
                     : lane.status === 'success'
                       ? `${t.done} ${laneElapsedSeconds(lane)}${t.seconds}`
@@ -506,6 +556,11 @@ export function ImageAnalysisPage({
                 {lane.status === 'error' && (
                   <button type="button" className="secondary-button" onClick={() => retryLane(key)}>
                     <RotateCcw size={14} /> {t.retry}
+                  </button>
+                )}
+                {lane.status === 'success' && (
+                  <button type="button" className="secondary-button" onClick={() => retryLane(key)}>
+                    <RotateCcw size={14} /> {t.reanalyze}
                   </button>
                 )}
                 <button

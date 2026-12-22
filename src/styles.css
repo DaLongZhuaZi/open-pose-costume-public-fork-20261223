@@ -5525,6 +5525,14 @@ dialog::backdrop {
 .analyze-replace { position: absolute; right: 12px; bottom: 12px; display: inline-flex; align-items: center; gap: 5px; padding: 6px 10px; border-radius: 999px; background: #ffffffeb; font-size: 12px; }
 .analyze-actions { flex: 1 1 240px; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 12px; justify-content: center; }
 .analyze-actions button { min-width: 0; max-width: 100%; }
+/* 解析项目选择开关 */
+.analyze-select { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; border: 0; padding: 0; margin: 0; min-width: 0; }
+.analyze-select legend { float: left; font-size: 12.5px; color: var(--muted); margin-right: 2px; padding: 0; line-height: 34px; }
+.analyze-select-item { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 6px 12px; border: 1px solid var(--line, #e3e6ee); border-radius: 999px; font-size: 13px; cursor: pointer; background: #fff; user-select: none; }
+.analyze-select-item input { accent-color: var(--blue, #2f6fed); width: 15px; height: 15px; margin: 0; }
+.analyze-select-item.selected { border-color: var(--blue, #2f6fed); color: var(--blue, #2f6fed); background: #f0f4ff; font-weight: 600; }
+.analyze-select-item:has(input:disabled) { opacity: .55; cursor: default; }
+.analyze-card-unselected { opacity: .55; }
 .analyze-quota { font-size: 12.5px; color: var(--muted); line-height: 1.75; margin: 0; max-width: 460px; }
 .analyze-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .analyze-card { border: 1px solid var(--line, #e3e6ee); border-radius: 14px; padding: 16px; min-width: 0; display: flex; flex-direction: column; gap: 10px; background: #fff; }
@@ -5554,5 +5562,5 @@ dialog::backdrop {
   .analyze-main { padding: 20px 14px 96px; }
   .analyze-card-actions { display: grid; grid-template-columns: 1fr 1fr; }
   .analyze-card-actions button { width: 100%; }
-  .mobile-bottom-nav { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .mobile-bottom-nav { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }

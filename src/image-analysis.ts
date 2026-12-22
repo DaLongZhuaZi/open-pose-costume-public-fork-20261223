@@ -92,10 +92,51 @@ export function laneSaved(lanes: AnalysisLanes, key: AnalysisLaneKey, savedId: s
   return patch(lanes, key, { savedId, saving: false });
 }
 
-// 一键全部保存只处理已成功且未保存的路。
-export function unsavedSuccessLanes(lanes: AnalysisLanes): AnalysisLaneKey[] {
+// 解析项选择：三项各有开关，默认全选，可只解析一项也可多项。
+export type AnalysisSelection = Record<AnalysisLaneKey, boolean>;
+
+export function initialAnalysisSelection(): AnalysisSelection {
+  return { costume: true, pose: true, description: true };
+}
+
+export function toggleAnalysisSelection(
+  selection: AnalysisSelection,
+  key: AnalysisLaneKey,
+): AnalysisSelection {
+  return { ...selection, [key]: !selection[key] };
+}
+
+export function selectedLaneKeys(selection: AnalysisSelection): AnalysisLaneKey[] {
+  return ANALYSIS_LANE_KEYS.filter((key) => selection[key]);
+}
+
+// 本次开始解析实际要跑的路：已选中且尚未成功（idle/error）的路。
+// 已成功项不重复跑、不重复耗额度；补选新项只跑新项；重新解析走单项按钮。
+export function pendingAnalysisLanes(
+  selection: AnalysisSelection,
+  lanes: AnalysisLanes,
+): AnalysisLaneKey[] {
+  return selectedLaneKeys(selection).filter(
+    (key) => lanes[key].status === 'idle' || lanes[key].status === 'error',
+  );
+}
+
+// 本次解析额度消耗：每项 1 次，只计实际要跑的路。
+export function analysisRunCost(selection: AnalysisSelection, lanes: AnalysisLanes): number {
+  return pendingAnalysisLanes(selection, lanes).length;
+}
+
+// 一键全部保存只处理已成功且未保存的路；传 selection 时只作用于当前选中项。
+export function unsavedSuccessLanes(
+  lanes: AnalysisLanes,
+  selection?: AnalysisSelection,
+): AnalysisLaneKey[] {
   return ANALYSIS_LANE_KEYS.filter(
-    (key) => lanes[key].status === 'success' && !lanes[key].savedId && !lanes[key].saving,
+    (key) =>
+      (!selection || selection[key]) &&
+      lanes[key].status === 'success' &&
+      !lanes[key].savedId &&
+      !lanes[key].saving,
   );
 }
 
