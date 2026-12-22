@@ -5651,3 +5651,14 @@ dialog::backdrop {
   .workshop-tweak-row button { width: 100%; }
   .workshop-pose-preview img { width: 118px; }
 }
+
+/* 角色工坊面部裁切参考：方形预览 + 滑杆，本地裁切免费 */
+.workshop-face-crop { display: grid; gap: 8px; }
+.workshop-face-crop-toggle { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.workshop-face-crop-preview {
+  position: relative; width: min(220px, 100%); aspect-ratio: 1; overflow: hidden;
+  border-radius: 12px; border: 1px solid var(--border, #ddd); background: #f4f4f5;
+}
+.workshop-face-crop-preview img { position: absolute; max-width: none; }
+.workshop-face-crop-slider { display: grid; grid-template-columns: 56px 1fr; align-items: center; gap: 8px; font-size: 13px; }
+.workshop-face-crop-slider input { width: 100%; }

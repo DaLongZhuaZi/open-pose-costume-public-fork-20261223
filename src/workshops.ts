@@ -87,17 +87,34 @@ const sheetCommon = (outfit: SheetOutfitStyle) =>
 export const CHARACTER_IDENTITY_LOCK =
   '身份与身材锁定（最高优先级）：生成的人物必须是参考图中的同一个人——面部身份、五官、脸型、发型发色、妆容与参考图一致，不要换成另一张脸；身材比例与参考图完全一致：肩宽、胸部饱满程度、腰肢粗细、胯宽臀围、腰臀比、大腿小腿粗细、整体丰满或纤细程度都按参考图原样呈现。禁止纤细化、禁止美化归一、禁止把身材修成标准模特比例、禁止改变胸腰臀比例、禁止缩小胸部体积或压平曲线、禁止剪短或改变发型长度；参考图身材丰满曲线突出，标准图就必须同样丰满、曲线同样突出，服装合身呈现真实曲线，不要把曲线压平或收细。';
 
+// 面部裁切参考：原图脸占比小/被头饰遮挡时，单参考身份锁定弱，模型易重绘成通用脸。
+// 生成时双参考输入：第1图原图（身材/发型整体），第2图面部特写裁切（脸部身份）。
+export const FACE_CROP_LOCK =
+  '双参考说明：共附两张参考图，是同一个人。第1图是人物原图，用于身材比例、发型整体与画风；第2图是同一人物的面部特写裁切放大图，是面部身份的最高依据——四个视角的脸（尤其正面全身与面部特写格）必须严格按第2图的这张脸生成：眼型大小与眼距、眼尾走向、卧蚕与睫毛眼线、眉形、鼻梁鼻头、唇形唇色与嘴角、脸型长宽与下巴、腮红位置浓淡、刘海形态与分缝，逐项与第2图一致，禁止换成通用漂亮脸、禁止平均化五官、禁止改变眼型与脸型。第2图中的帽子/头饰/手/背景/服装只是裁切带入的无关内容，一律忽略不要画入标准图；第2图头部若有倾斜，标准图摆正头部但五官本身不变。';
+
+// 面部裁切框：中心与边长均为相对值（边长相对图片宽度），页面可调，本地裁切不计额度。
+export interface FaceCropSettings { centerX: number; centerY: number; size: number }
+export const DEFAULT_FACE_CROP: FaceCropSettings = { centerX: 0.5, centerY: 0.28, size: 0.5 };
+export function faceCropRect(width: number, height: number, settings: FaceCropSettings) {
+  const side = Math.max(16, Math.min(width, height, settings.size * width));
+  const x = Math.min(Math.max(0, settings.centerX * width - side / 2), width - side);
+  const y = Math.min(Math.max(0, settings.centerY * height - side / 2), height - side);
+  return { x: Math.round(x), y: Math.round(y), side: Math.round(side) };
+}
+
 // 标准角色图：同一人物多角度参考（正面/侧面/背面全身 + 面部特写）。
 // profile 为生成前视觉分析的面部/身材档案（页面可编辑），注入后按档案锁定比例。
+// faceCrop=true 时双参考输入（原图 + 面部特写裁切），提示词声明第2图为面部身份依据。
 export function characterSheetPrompt(
   description = '',
   profile = '',
   outfit: SheetOutfitStyle = DEFAULT_SHEET_OUTFIT,
+  options: { faceCrop?: boolean } = {},
 ): string {
   const extra = description.trim();
   const archive = profile.trim();
   return `把所附人物图解析成一张标准角色参考图（character reference sheet）：同一位人物在同一张图内以四个视角并排展示——正面全身、侧面全身、背面全身、面部特写。${sheetCommon(outfit)}
-${CHARACTER_IDENTITY_LOCK}${archive ? `\n人物特征档案（生成前对参考图的分析，四个视角都必须严格按此呈现面部、发型与身材比例，不得弱化其中写明的丰满程度与曲线）：${archive}` : ''}${extra ? `\n升级要求（在保持同一人物身份与身材比例的基础上按此调整，未提及的面部与身材特征一律保持参考图原样）：${extra}。调整要同时体现在全部四个视角上并保持一致；若升级要求明确指定了服装，则按指定服装替换上述标准图服装样式，否则保持所选样式。` : ''}`;
+${CHARACTER_IDENTITY_LOCK}${options.faceCrop ? `\n${FACE_CROP_LOCK}` : ''}${archive ? `\n人物特征档案（生成前对参考图的分析，四个视角都必须严格按此呈现面部、发型与身材比例，不得弱化其中写明的丰满程度与曲线）：${archive}` : ''}${extra ? `\n升级要求（在保持同一人物身份与身材比例的基础上按此调整，未提及的面部与身材特征一律保持参考图原样）：${extra}。调整要同时体现在全部四个视角上并保持一致；若升级要求明确指定了服装，则按指定服装替换上述标准图服装样式，否则保持所选样式。` : ''}`;
 }
 
 // 纯文字描述生成标准角色图（无参考图时后端要求至少一个参考，前端走占位参考通道时使用同一提示词）。

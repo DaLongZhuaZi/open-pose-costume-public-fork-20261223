@@ -190,3 +190,18 @@ test('prompt fidelity audit: no built-in slimming/beautifying/style defaults any
   assert.match(workshops.characterSheetPrompt(''), /画风跟随参考图/);
   assert.doesNotMatch(workshops.characterSheetPrompt(''), /写实摄影质感/);
 });
+
+test('character sheet face crop: dual reference lock, crop rect clamp, free quota copy', () => {
+  const dual = workshops.characterSheetPrompt('', '档案', 'athletic-high', { faceCrop: true });
+  assert.match(dual, /双参考说明：共附两张参考图/);
+  assert.match(dual, /第2图是同一人物的面部特写裁切放大图，是面部身份的最高依据/);
+  assert.match(dual, /禁止换成通用漂亮脸/);
+  assert.match(dual, /帽子\/头饰\/手\/背景\/服装只是裁切带入的无关内容/);
+  assert.doesNotMatch(workshops.characterSheetPrompt(''), /双参考说明/);
+  // 裁切框：默认居中上部，越界钳制进图内，边长不超短边
+  assert.deepEqual(workshops.faceCropRect(1000, 1000, workshops.DEFAULT_FACE_CROP), { x: 250, y: 30, side: 500 });
+  const clamped = workshops.faceCropRect(1000, 2000, { centerX: 0.95, centerY: 0.02, size: 0.9 });
+  assert.ok(clamped.x + clamped.side <= 1000 && clamped.y >= 0 && clamped.side <= 1000);
+  assert.match(workshopsCopy.zh.charQuota, /面部裁切在本地完成不计额度/);
+  assert.match(workshopsCopy.en.charQuota, /Face cropping is local and free/);
+});

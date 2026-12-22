@@ -29,13 +29,15 @@ import { generationCopy } from './generation-copy';
 import {
   characterSheetFromTextPrompt,
   characterSheetPrompt,
+  DEFAULT_FACE_CROP,
   DEFAULT_SHEET_OUTFIT,
+  faceCropRect,
   poseParsePrompt,
   poseTweakPrompt,
   SHEET_OUTFIT_STYLES,
   STANDARD_CHARACTER_TAG,
 } from './workshops';
-import type { SheetOutfitStyle } from './workshops';
+import type { FaceCropSettings, SheetOutfitStyle } from './workshops';
 import type { Kind, Lang, Reference } from './types';
 
 export const workshopsCopy = {
@@ -92,7 +94,12 @@ export const workshopsCopy = {
     charDescPlaceholder: '升级要求或人物描述，如：换成黑色长直发、身材更丰满 / 二十多岁东亚女性，齐肩短发，圆脸',
     charRunWithImage: '生成标准角色图',
     charRunTextOnly: '纯文字生成标准图',
-    charQuota: '有图时先分析面部与身材（1 次额度）锁定比例，确认档案后再生成（1 次），共 2 次，失败自动回补；纯文字生成 1 次。',
+    charQuota: '有图时先分析面部与身材（1 次额度）锁定比例，确认档案后再生成（1 次），共 2 次，失败自动回补；面部裁切在本地完成不计额度；纯文字生成 1 次。',
+    charFaceCrop: '面部特写参考（双参考锁定脸部，本地裁切免费）',
+    charFaceCropHint: '生成时附带面部裁切放大图作为第 2 参考，脸按裁切图锁定。拖动滑杆让框只圈住脸与刘海。',
+    charFaceCropX: '左右',
+    charFaceCropY: '上下',
+    charFaceCropSize: '大小',
     charProfile: '面部与身材档案（分析后可编辑，生成按此锁定）',
     charProfilePlaceholder: '点「分析面部与身材」自动生成；也可手动填写面部、发型与身材比例，生成时严格按此呈现，不会纤细化。',
     charAnalyze: '分析面部与身材',
@@ -165,7 +172,12 @@ export const workshopsCopy = {
     charDescPlaceholder: 'Upgrade request or character description, e.g. long straight black hair, curvier figure',
     charRunWithImage: 'Generate character sheet',
     charRunTextOnly: 'Generate sheet from text',
-    charQuota: 'With an image: profile analysis (1 credit) locks face/body proportions, then generation (1 credit) — 2 total, refunded on failure. Text-only: 1 credit.',
+    charQuota: 'With an image: profile analysis (1 credit) locks face/body proportions, then generation (1 credit) — 2 total, refunded on failure. Face cropping is local and free. Text-only: 1 credit.',
+    charFaceCrop: 'Face close-up reference (dual reference locks the face, local crop is free)',
+    charFaceCropHint: 'Generation attaches an enlarged face crop as the 2nd reference and locks the face to it. Adjust the sliders so the box frames just the face and bangs.',
+    charFaceCropX: 'Left-right',
+    charFaceCropY: 'Up-down',
+    charFaceCropSize: 'Size',
     charProfile: 'Face & body profile (editable after analysis; generation locks to it)',
     charProfilePlaceholder: 'Run the analysis to fill this in, or type face, hair and body proportions manually. Generation follows it strictly without slimming.',
     charAnalyze: 'Analyze face & body',
@@ -410,6 +422,16 @@ function ResultCard({
 }
 
 // 通用生成：源为上传文件 / 图库素材 / 无（纯文字），返回结果文件。
+function uploadedReference(file: File, kind: Kind, id: string): ImageReference {
+  return {
+    kind,
+    file,
+    title: { zh: '上传参考', en: 'Uploaded reference' },
+    keywords: { zh: '', en: '' },
+    variant: { id, angle: 'front', label: { zh: '上传', en: 'Upload' }, thumbnail: '', image: '', original: '' },
+  };
+}
+
 async function runWorkshopGeneration(
   config: ImageConfig,
   source: SourceState,
@@ -418,15 +440,38 @@ async function runWorkshopGeneration(
   size: string,
   signal: AbortSignal,
   onJobStatus: (phase: string, queuePosition?: number) => void,
+  extraFiles: File[] = [],
 ): Promise<File> {
-  if (source.file) {
+  if (source.file && !extraFiles.length) {
     return extractUploadedReference({ ...config, size }, source.file, kind, prompt, signal, fetch, { onJobStatus });
   }
   const references: ImageReference[] = source.ref
     ? [{ kind, title: source.ref.title, keywords: source.ref.keywords, variant: frontVariant(source.ref) }]
-    : [];
+    : source.file
+      ? [uploadedReference(source.file, kind, `${kind}-upload`)]
+      : [];
+  extraFiles.forEach((file, index) => references.push(uploadedReference(file, kind, `${kind}-extra-${index}`)));
   const result = await generateReferenceImage({ ...config, size }, references, prompt, signal, fetch, { onJobStatus });
   return resultToFile(result, `${kind}-workshop`, kind);
+}
+
+// 本地裁切面部特写并放大到 1024，不计额度。
+async function cropFaceFile(file: File, settings: FaceCropSettings): Promise<File> {
+  const bitmap = await createImageBitmap(file);
+  try {
+    const rect = faceCropRect(bitmap.width, bitmap.height, settings);
+    const canvas = document.createElement('canvas');
+    canvas.width = 1024;
+    canvas.height = 1024;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new ImageGenerationError('invalidResult');
+    ctx.drawImage(bitmap, rect.x, rect.y, rect.side, rect.side, 0, 0, 1024, 1024);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
+    if (!blob) throw new ImageGenerationError('invalidResult');
+    return new File([blob], 'face-crop.jpg', { type: 'image/jpeg' });
+  } finally {
+    bitmap.close();
+  }
 }
 
 export function PoseWorkshopPage(props: PageProps) {
@@ -642,6 +687,9 @@ export function CharacterWorkshopPage(props: PageProps) {
   const [description, setDescription] = useState('');
   const [outfit, setOutfit] = useState<SheetOutfitStyle>(DEFAULT_SHEET_OUTFIT);
   const [profile, setProfile] = useState('');
+  const [faceCropEnabled, setFaceCropEnabled] = useState(true);
+  const [faceCrop, setFaceCrop] = useState<FaceCropSettings>(DEFAULT_FACE_CROP);
+  const [sourceNatural, setSourceNatural] = useState<{ width: number; height: number } | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
@@ -668,6 +716,8 @@ export function CharacterWorkshopPage(props: PageProps) {
     }
     setSource({ file, ref: null, name: file.name.replace(/\.[^.]+$/, ''), preview: URL.createObjectURL(file) });
     setProfile('');
+    setFaceCrop(DEFAULT_FACE_CROP);
+    setSourceNatural(null);
     setNotice('');
     setSourceError('');
   }
@@ -679,6 +729,8 @@ export function CharacterWorkshopPage(props: PageProps) {
         const file = await resultToFile(variant.original || variant.image, item.id, 'character');
         setSource({ file, ref: null, name: item.title[lang], preview: URL.createObjectURL(file) });
         setProfile('');
+        setFaceCrop(DEFAULT_FACE_CROP);
+        setSourceNatural(null);
         setNotice('');
       } catch (e) {
         setSourceError(errorText(e));
@@ -687,6 +739,8 @@ export function CharacterWorkshopPage(props: PageProps) {
     }
     setSource({ file: null, ref: item, name: item.title[lang], preview: variant.image || variant.thumbnail });
     setProfile('');
+    setFaceCrop(DEFAULT_FACE_CROP);
+    setSourceNatural(null);
     setNotice('');
   }
 
@@ -723,9 +777,18 @@ export function CharacterWorkshopPage(props: PageProps) {
     setPhase(t.running);
     setError('');
     try {
-      const prompt = hasImage ? characterSheetPrompt(description, profile, outfit) : characterSheetFromTextPrompt(description, outfit);
+      const useFaceCrop = hasImage && faceCropEnabled;
+      const prompt = hasImage
+        ? characterSheetPrompt(description, profile, outfit, { faceCrop: useFaceCrop })
+        : characterSheetFromTextPrompt(description, outfit);
+      const extraFiles: File[] = [];
+      if (useFaceCrop) {
+        const sourceFile = source.file
+          || await resultToFile(frontVariant(source.ref!).original || frontVariant(source.ref!).image, source.ref!.id, 'character');
+        extraFiles.push(await cropFaceFile(sourceFile, faceCrop));
+      }
       const file = await runWorkshopGeneration(config, source, 'character', prompt, '1536x1024', ctrl.signal,
-        (p) => setPhase(p === 'queued' ? t.queued : p === 'retrying' ? t.retrying : t.running));
+        (p) => setPhase(p === 'queued' ? t.queued : p === 'retrying' ? t.retrying : t.running), extraFiles);
       if (ctrl.signal.aborted) return;
       setResultFile(file);
       setResultPreview(URL.createObjectURL(file));
@@ -806,6 +869,55 @@ export function CharacterWorkshopPage(props: PageProps) {
                   {analyzing ? <LoaderCircle size={16} className="spinner" /> : <ScanFace size={16} />}
                   {analyzing ? t.charAnalyzing : profile.trim() ? t.charReanalyze : t.charAnalyze}
                 </button>
+                <div className="workshop-face-crop">
+                  <label className="workshop-face-crop-toggle">
+                    <input
+                      type="checkbox"
+                      checked={faceCropEnabled}
+                      disabled={busy || analyzing}
+                      onChange={(e) => setFaceCropEnabled(e.target.checked)}
+                    />
+                    <span>{t.charFaceCrop}</span>
+                  </label>
+                  {faceCropEnabled && source.preview && (
+                    <>
+                      <div className="workshop-face-crop-preview">
+                        <img
+                          src={source.preview}
+                          alt=""
+                          onLoad={(e) => setSourceNatural({ width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight })}
+                          style={sourceNatural ? (() => {
+                            const rect = faceCropRect(sourceNatural.width, sourceNatural.height, faceCrop);
+                            return {
+                              width: `${(sourceNatural.width / rect.side) * 100}%`,
+                              left: `${(-rect.x / rect.side) * 100}%`,
+                              top: `${(-rect.y / rect.side) * 100}%`,
+                            };
+                          })() : undefined}
+                        />
+                      </div>
+                      {([
+                        ['centerX', t.charFaceCropX, 0.1, 0.9],
+                        ['centerY', t.charFaceCropY, 0.05, 0.85],
+                        ['size', t.charFaceCropSize, 0.2, 0.9],
+                      ] as const).map(([key, label, min, max]) => (
+                        <label key={key} className="workshop-face-crop-slider">
+                          <span>{label}</span>
+                          <input
+                            type="range"
+                            min={min}
+                            max={max}
+                            step={0.01}
+                            value={faceCrop[key]}
+                            disabled={busy || analyzing}
+                            onChange={(e) => setFaceCrop((prev) => ({ ...prev, [key]: Number(e.target.value) }))}
+                          />
+                        </label>
+                      ))}
+                      <p className="analyze-quota">{t.charFaceCropHint}</p>
+                    </>
+                  )}
+                </div>
               </>
             )}
             <div>
