@@ -107,3 +107,12 @@ export async function analyzeBodyImage(
   form.set('image', file, file.name || 'body.png');
   return (await apiFetch('/descriptions/analyze', { method: 'POST', body: form })).json();
 }
+
+// 角色工坊：面部与身材特征分析（生成标准图前锁定比例），消耗 1 次每日额度，失败自动回补。
+export async function analyzeCharacterProfile(
+  file: File,
+): Promise<{ text: string; remaining: number; dailyLimit: number }> {
+  const form = new FormData();
+  form.set('image', file, file.name || 'character.png');
+  return (await apiFetch('/character-profile/analyze', { method: 'POST', body: form })).json();
+}

@@ -378,7 +378,8 @@ test('character prompts describe actual role order in both languages without cha
   assert.match(zh, /参考图 3（人物）/);
   assert.match(zh, /保留其五官/);
   const original = api.referencePrompt(references, 'en');
-  assert.match(original, /^Create a finished character illustration/);
+  assert.match(original, /^Create one complete character image/);
+  assert.doesNotMatch(original, /character illustration/);
   assert.ok(!original.includes('character reference'));
 });
 

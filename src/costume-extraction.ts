@@ -5,8 +5,8 @@ import type { Kind } from './types';
 export const costumeExtractionPrompt = `Extract the complete outfit from the attached image into a clean clothing reference on a plain white background.
 Show only the garments, shoes and outfit accessories, arranged as an unobstructed, front-facing flat lay or invisible-body product display.
 Remove the person, face, hair, skin, body parts, mannequin and original background. Do not include any human figure.
-Preserve the original garment design, silhouette, proportions, colors, fabric texture, patterns and decorative details as faithfully as possible.
-Keep all visible outfit pieces together in one image. Do not invent additional clothing or accessories. No text, labels, logos added or borders.`;
+Preserve the original garment design, silhouette, cut, fit/looseness, length, proportions, colors, fabric texture, patterns and decorative details as faithfully as possible. Do not slim, reshape or beautify the garments to a model template, do not change a loose fit to slim or vice versa, and do not recolor.
+Keep all visible outfit pieces together in one image. Do not invent additional clothing or accessories, and do not invent unseen parts of occluded pieces beyond what is visible. No text, labels, logos added or borders.`;
 
 const uploadTitles: Record<Kind, UploadedImageReference['title']> = {
   pose: { zh: '上传的姿势', en: 'Uploaded pose' },

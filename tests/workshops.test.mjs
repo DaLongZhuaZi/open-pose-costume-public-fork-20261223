@@ -55,11 +55,21 @@ test('character sheet prompts: four views, upgrade description, text-only', () =
   assert.match(upgrade, /黑色长直发/);
   assert.match(upgrade, /全部四个视角/);
   assert.match(upgrade, /明确指定了服装.*按指定服装替换灰色塑形服/);
+  // 身材/身份锁定：禁止纤细化归一，档案注入
+  assert.match(sheet, /身份与身材锁定/);
+  assert.match(sheet, /禁止纤细化、禁止美化归一/);
+  assert.match(sheet, /参考图身材丰满曲线突出，标准图就必须同样丰满/);
+  const withProfile = workshops.characterSheetPrompt('', '【身材比例】非常丰满 curvy，胸腰差明显，腰臀比突出。');
+  assert.match(withProfile, /人物特征档案/);
+  assert.match(withProfile, /非常丰满 curvy/);
+  assert.match(withProfile, /不得弱化其中写明的丰满程度与曲线/);
   const textOnly = workshops.characterSheetFromTextPrompt('齐肩短发圆脸女性');
   assert.match(textOnly, /人物描述：齐肩短发圆脸女性/);
   assert.match(textOnly, /标准角色参考图/);
   assert.match(textOnly, /连体运动塑形服/);
   assert.match(textOnly, /明确指定了服装.*按指定服装替换灰色塑形服/);
+  assert.match(textOnly, /身材比例严格按人物描述呈现/);
+  assert.match(textOnly, /不要默认纤细模特身材/);
 });
 
 test('standard character detection and declaration injection into studio prompt', () => {
@@ -97,4 +107,50 @@ test('zero-reference text-only generation is allowed end to end', () => {
   assert.doesNotMatch(generationTs, /!references\.length \|\| !prompt\.trim\(\)/);
   const server = readFileSync(new URL('../server/index.mjs', import.meta.url), 'utf8');
   assert.doesNotMatch(server, /!manifest\.length \|\| manifest\.length > MAX_REFERENCES/);
+});
+
+test('prompt fidelity audit: no built-in slimming/beautifying/style defaults anywhere', async () => {
+  const extraction = await vite.ssrLoadModule('/src/costume-extraction.ts');
+  const workshop = await vite.ssrLoadModule('/src/costume-workshop.ts');
+  const describe = await import('../server/describe-provider.mjs');
+  const mcp = await import('../server/mcp-core.mjs');
+  const ref = (kind) => ({
+    kind,
+    title: { zh: kind, en: kind },
+    keywords: { zh: '', en: '' },
+    variant: { id: 'v', angle: 'front', label: { zh: '', en: '' }, thumbnail: '', image: '', original: '' },
+  });
+  // 生图组装：人物锁身材妆容、姿势人偶不迁移体型、服装不改版型、无人物不默认插画/纤细
+  const zh = generation.referencePrompt([ref('pose'), ref('costume'), ref('character')], 'zh');
+  assert.match(zh, /禁止纤细化、美化归一或改变胸腰臀比例/);
+  assert.match(zh, /妆容/);
+  assert.match(zh, /人偶\/模特的身材比例不决定成图人物身材/);
+  assert.match(zh, /不把宽松改修身或把修身改宽松/);
+  assert.match(zh, /未被参考图或用户描述指定的特征不要发明或归一化/);
+  const noChar = generation.referencePrompt([ref('pose'), ref('costume')], 'zh');
+  assert.doesNotMatch(noChar, /角色插画/);
+  assert.match(noChar, /不要默认纤细模特身材/);
+  const en = generation.referencePrompt([ref('character')], 'en');
+  assert.match(en, /Do not slim, beautify-normalize/);
+  // MCP composePrompt 与前端同口径
+  const composed = mcp.composePrompt([{ kind: 'character' }, { kind: 'pose' }, { kind: 'costume' }]);
+  assert.match(composed, /禁止纤细化、美化归一/);
+  assert.doesNotMatch(mcp.composePrompt([{ kind: 'pose' }]), /角色插画/);
+  // 提取类：不修细、不臆造遮挡部分
+  assert.match(extraction.costumeExtractionPrompt, /Do not slim, reshape or beautify/);
+  assert.match(mcp.COSTUME_EXTRACTION_PROMPT, /Do not slim, reshape or beautify/);
+  assert.match(workshops.poseExtractionPrompt, /carry no body-shape information/);
+  assert.match(workshops.poseTweakPrompt('抬手'), /Do not slim, reshape or beautify/);
+  const comp = workshop.componentExtractionPrompt({ type: '上衣', label: '白上衣', description: '' });
+  assert.match(comp, /Do not slim, reshape, beautify or recolor/);
+  const items = [{ id: '1', title: 'A' }, { id: '2', title: 'B', part: '裙子' }];
+  assert.match(workshop.fusionPrompt(items, '', 'zh'), /不要把单品修细或美化归一/);
+  assert.match(workshop.fusionPrompt(items, '', 'zh', 'partial'), /不要把取用部分修细或美化归一/);
+  // 分析类：程度如实、不弱化丰满、不编造材质品牌
+  assert.match(describe.DESCRIBE_BODY_PROMPT, /禁止弱化成匀称或纤细/);
+  assert.match(describe.CHARACTER_PROFILE_PROMPT, /禁止写成匀称或纤细/);
+  assert.match(describe.COSTUME_COMPONENTS_PROMPT, /不要断言具体面料成分或品牌/);
+  // 标准图画风跟随参考，不强制写实摄影
+  assert.match(workshops.characterSheetPrompt(''), /画风跟随参考图/);
+  assert.doesNotMatch(workshops.characterSheetPrompt(''), /写实摄影质感/);
 });

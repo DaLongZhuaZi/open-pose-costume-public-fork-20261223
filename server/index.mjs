@@ -17,6 +17,7 @@ import { DescriptionStore } from './description-store.mjs';
 import {
   analyzeImage,
   buildCostumeComponentsPrompt,
+  CHARACTER_PROFILE_PROMPT,
   costumeScopeActive,
   DescribeError,
   filterComponentsByScope,
@@ -800,7 +801,7 @@ function logDescription(action, id) {
   console.log(JSON.stringify({ event: 'description_write', action, id, at: new Date().toISOString() }));
 }
 
-async function analyzeDescription(request, response) {
+async function analyzeDescription(request, response, { prompt, label } = {}) {
   requireSiteAuth(request);
   if (store.remaining() <= 0)
     throw new ApiError(429, 'daily_limit_reached', `今日本站额度已用完（每日 ${store.dailyLimit} 次），请明天再试。`);
@@ -811,7 +812,7 @@ async function analyzeDescription(request, response) {
   const now = Date.now();
   store.insert({
     id, route: 'analyze', model: VISION_MODEL,
-    prompt: '图片生成身材描述（分析）', size: 'auto', quality: 'auto',
+    prompt: label || '图片生成身材描述（分析）', size: 'auto', quality: 'auto',
     refs: [], createdAt: now,
   });
   try {
@@ -819,6 +820,7 @@ async function analyzeDescription(request, response) {
     const text = await analyzeImage({
       imageBytes: normalized, mime: 'image/webp',
       baseUrl: VISION_BASE_URL, apiKey: VISION_API_KEY, model: VISION_MODEL,
+      ...(prompt ? { prompt } : {}),
     });
     store.updateStatus(id, 'succeeded');
     return json(response, 200, { text, remaining: store.remaining(), dailyLimit: store.dailyLimit });
@@ -1040,6 +1042,11 @@ const server = createServer(async (request, response) => {
     if (url.pathname.startsWith('/api/descriptions')) return await descriptionsRoute(request, response, url);
     if (request.method === 'POST' && url.pathname === '/api/costume-components/analyze')
       return await analyzeCostumeComponents(request, response);
+    if (request.method === 'POST' && url.pathname === '/api/character-profile/analyze')
+      return await analyzeDescription(request, response, {
+        prompt: CHARACTER_PROFILE_PROMPT,
+        label: '角色工坊：面部与身材特征分析',
+      });
     const historyOneMatch = url.pathname.match(/^\/api\/history\/([0-9a-f-]{36})$/i);
     if (request.method === 'GET' && historyOneMatch) {
       requireSiteAuth(request);

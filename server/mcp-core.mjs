@@ -13,28 +13,28 @@ const MIME_BY_EXT = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image
 export const COSTUME_EXTRACTION_PROMPT = `Extract the complete outfit from the attached image into a clean clothing reference on a plain white background.
 Show only the garments, shoes and outfit accessories, arranged as an unobstructed, front-facing flat lay or invisible-body product display.
 Remove the person, face, hair, skin, body parts, mannequin and original background. Do not include any human figure.
-Preserve the original garment design, silhouette, proportions, colors, fabric texture, patterns and decorative details as faithfully as possible.
-Keep all visible outfit pieces together in one image. Do not invent additional clothing or accessories. No text, labels, logos added or borders.`;
+Preserve the original garment design, silhouette, cut, fit/looseness, length, proportions, colors, fabric texture, patterns and decorative details as faithfully as possible. Do not slim, reshape or beautify the garments to a model template, do not change a loose fit to slim or vice versa, and do not recolor.
+Keep all visible outfit pieces together in one image. Do not invent additional clothing or accessories, and do not invent unseen parts of occluded pieces beyond what is visible. No text, labels, logos added or borders.`;
 
 export const POSE_EXTRACTION_PROMPT = `Extract only the body pose from the attached image into a clean pose reference, in the style of a pose-study mannequin sheet.
 Show exactly one complete full-body figure as a smooth, matte light-gray mannequin with clean contour line work, centered on a plain white or very light background, with comfortable margins so nothing is cropped at the frame edges.
 Preserve the original pose as faithfully as possible: the same single viewpoint and framing, head tilt and facing direction, torso twist, shoulder and hip orientation, weight distribution, every arm, elbow, wrist and hand position, every leg, knee, ankle and foot position, and the same occlusion relationships between limbs and body.
 Remove the person's face, hair, skin, identity, clothing, shoes, accessories, props and the original background. The mannequin is unclothed but featureless and non-sexualized, like an artist's pose-reference doll: no facial features, no hair, no garment details, no text, labels or borders.
-Do not beautify, straighten, mirror or otherwise change the pose, and do not add extra figures, extra limbs, inset views or other angles.`;
+Do not beautify, straighten, mirror or otherwise change the pose, and do not add extra figures, extra limbs, inset views or other angles. The mannequin's own body proportions are generic and carry no body-shape information; only the pose matters.`;
 
 // 与前端 referencePrompt 等价的组合提示词（中文）。
 export function composePrompt(refs, extra = '') {
   const roles = {
-    pose: '仅采用此图当前展示的动作与单一观察角度。保持头部朝向、肩胯方向、肘腕位置、手势、腿部弯曲及遮挡关系，不擅自把双手移到身后。取景范围跟随此图。',
-    costume: '仅提取可见服饰、鞋履及配饰的款式、颜色、材质与穿戴方式，穿到同一个人物身上；不复制陈列布局、空白间距或隐形人台外观。',
-    character: '仅保留此人物的身份、五官、脸型、发型发色、肤色与画风；不复制人物参考的动作、服饰或头像裁切，不额外生成头像或其他视角。',
+    pose: '仅采用此图当前展示的动作与单一观察角度。保持头部朝向、肩胯方向、肘腕位置、手势、腿部弯曲及遮挡关系，不擅自把双手移到身后。取景范围跟随此图。此图人偶/模特的身材比例不决定成图人物身材，身材以人物参考或用户描述为准。',
+    costume: '仅提取可见服饰、鞋履及配饰的款式、颜色、材质、版型松紧与穿戴方式，穿到同一个人物身上；不增删单品、不改款、不改色、不把宽松改修身或把修身改宽松；不复制陈列布局、空白间距或隐形人台外观，也不迁移服装模特的身材。',
+    character: '保留此人物的身份、五官、脸型、发型发色、妆容、肤色、身材比例与丰满/纤细程度、画风，原样呈现，禁止纤细化、美化归一或改变胸腰臀比例；不复制人物参考的动作、服饰或头像裁切，不额外生成头像或其他视角。',
   };
   const names = { pose: '姿势', costume: '服装', character: '人物' };
   const details = refs.map((ref, i) => `参考图 ${i + 1}（${names[ref.kind]}）：${roles[ref.kind]}`).join('\n');
   const output = '最终输出只有一张连续画面、一个人物、一个选定视角。禁止多面板、分栏、分镜、角色设定页、局部特写插图、其他角度附图或重复人物。所有参考信息融合到这一个人物中。';
   const head = refs.some((r) => r.kind === 'character')
-    ? '结合所附参考图创作一幅完整的人物图。人物参考决定身份与画风：保留其五官、脸型、发型发色、肤色与体型比例；姿势参考只决定动作、重心与观察角度，不迁移人偶线条和关节；服装参考只决定穿搭、颜色、版型与材质，不迁移服装模特的脸和站姿。让服装随动作自然形变，人物完整着装，背景简洁，不添加文字或水印，不制作拼贴或对照图。'
-    : '结合所附参考图创作一幅完整的角色插画。遵循姿势参考的动作与重心，保留服装参考的穿搭与材质细节；角色完整着装，背景简洁，不添加文字或水印。';
+    ? '结合所附参考图创作一幅完整的人物图。人物参考决定身份与画风：保留其五官、脸型、发型发色、肤色与体型比例；姿势参考只决定动作、重心与观察角度，不迁移人偶线条和关节；服装参考只决定穿搭、颜色、版型与材质，不迁移服装模特的脸和站姿。让服装随动作自然形变，人物完整着装；背景、光线与画风以用户补充描述为准，未指定时用简洁中性背景且不改变人物参考的画风，不添加文字或水印，不制作拼贴或对照图。未被参考图或用户描述指定的特征不要发明或归一化。'
+    : '结合所附参考图创作一幅完整的人物图。遵循姿势参考的动作与重心，保留服装参考的穿搭、版型与材质细节；人物面部、身材与画风以用户补充描述为准，未指定时采用自然匀称的比例与跟随参考图的画风，不要默认纤细模特身材、不要美化归一、不要擅自改成插画或写真风格。人物完整着装；背景以用户描述为准，未指定时简洁中性。不添加文字或水印，未指定的特征不要发明。';
   return `${head}\n${details}\n${output}${extra.trim() ? `\n${extra.trim()}` : ''}`;
 }
 

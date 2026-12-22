@@ -355,16 +355,16 @@ export function referencePrompt(references: ImageReference[], lang: Lang): strin
   const hasCharacter = references.some((ref) => ref.kind === 'character');
   const roles = {
     pose: {
-      zh: '仅采用此图当前展示的动作与单一观察角度。保持头部朝向、肩胯方向、肘腕位置、手势、腿部弯曲及遮挡关系，不擅自把双手移到身后。取景范围跟随此图。',
-      en: "Use only the pose and single viewpoint shown in this image. Preserve head direction, shoulder and hip orientation, elbows, wrists, hand gestures, bent legs and occlusion. Do not move the hands behind the back unless shown. Match this image's framing.",
+      zh: '仅采用此图当前展示的动作与单一观察角度。保持头部朝向、肩胯方向、肘腕位置、手势、腿部弯曲及遮挡关系，不擅自把双手移到身后。取景范围跟随此图。此图人偶/模特的身材比例不决定成图人物身材，身材以人物参考或用户描述为准。',
+      en: "Use only the pose and single viewpoint shown in this image. Preserve head direction, shoulder and hip orientation, elbows, wrists, hand gestures, bent legs and occlusion. Do not move the hands behind the back unless shown. Match this image's framing. The mannequin/model body proportions in this image do not define the final person's body; body shape follows the person reference or the user description.",
     },
     costume: {
-      zh: '仅提取可见服饰、鞋履及配饰的款式、颜色、材质与穿戴方式，穿到同一个人物身上；不复制陈列布局、空白间距或隐形人台外观。',
-      en: 'Transfer only the visible garments, footwear and accessories, including design, colors, materials and placement, onto the same person. Do not copy the product arrangement, empty spacing or ghost-mannequin appearance.',
+      zh: '仅提取可见服饰、鞋履及配饰的款式、颜色、材质、版型松紧与穿戴方式，穿到同一个人物身上；不增删单品、不改款、不改色、不把宽松改修身或把修身改宽松，服装贴合程度随成图人物身材自然呈现；不复制陈列布局、空白间距或隐形人台外观，也不迁移服装模特的身材。',
+      en: 'Transfer only the visible garments, footwear and accessories, including design, colors, materials, fit/looseness and placement, onto the same person. Do not add or remove pieces, redesign or recolor them, or change a loose fit to slim or vice versa; how the clothing sits follows the final person\'s body naturally. Do not copy the product arrangement, empty spacing or ghost-mannequin appearance, and do not transfer the outfit model\'s body shape.',
     },
     character: {
-      zh: '仅保留此人物的身份、五官、脸型、发型发色、肤色与画风；不复制人物参考的动作、服饰或头像裁切，不额外生成头像或其他视角。',
-      en: "Preserve only this person's identity, facial features, face shape, hairstyle, hair color, skin tone and visual style. Do not copy this reference's pose, clothing or portrait crop, or add separate portraits or other views.",
+      zh: '保留此人物的身份、五官、脸型、发型发色、妆容、肤色、身材比例与丰满/纤细程度、画风，原样呈现，禁止纤细化、美化归一或改变胸腰臀比例；不复制人物参考的动作、服饰或头像裁切，不额外生成头像或其他视角。',
+      en: "Preserve this person's identity, facial features, face shape, hairstyle, hair color, makeup, skin tone, body proportions and fullness/slimness, and visual style exactly as shown. Do not slim, beautify-normalize, or change bust-waist-hip proportions. Do not copy this reference's pose, clothing or portrait crop, or add separate portraits or other views.",
     },
   };
   const details = references
@@ -390,11 +390,11 @@ export function referencePrompt(references: ImageReference[], lang: Lang): strin
       : 'Final output: one continuous scene, one person and one selected viewpoint only. No panels, columns, storyboards, character sheets, inset close-ups, additional-angle images or repeated people. Combine all references into that one person.';
   if (hasCharacter)
     return lang === 'zh'
-      ? `结合所附参考图创作一幅完整的人物图。人物参考决定身份与画风：保留其五官、脸型、发型发色、肤色与体型比例；姿势参考只决定动作、重心与观察角度，不迁移人偶线条和关节；服装参考只决定穿搭、颜色、版型与材质，不迁移服装模特的脸和站姿。让服装随动作自然形变，人物完整着装，背景简洁，不添加文字或水印，不制作拼贴或对照图。\n${details}\n${output}`
-      : `Create one complete character image from the attached references. Use the character reference for identity and visual style, preserving the face, hairstyle, hair color, skin tone and body proportions. Use the pose reference only for gesture, balance and viewpoint, without mannequin lines or joints. Use the costume reference only for outfit, colors, garment shape and materials, without copying the outfit model's face or stance. Make clothing drape naturally with the pose. Keep the character fully clothed, with a simple background and no text, watermark, collage or comparison layout.\n${details}\n${output}`;
+      ? `结合所附参考图创作一幅完整的人物图。人物参考决定身份与画风：保留其五官、脸型、发型发色、肤色与体型比例；姿势参考只决定动作、重心与观察角度，不迁移人偶线条和关节；服装参考只决定穿搭、颜色、版型与材质，不迁移服装模特的脸和站姿。让服装随动作自然形变，人物完整着装；背景、光线与画风以用户补充描述为准，未指定时用简洁中性背景且不改变人物参考的画风，不添加文字或水印，不制作拼贴或对照图。未被参考图或用户描述指定的特征不要发明或归一化。\n${details}\n${output}`
+      : `Create one complete character image from the attached references. Use the character reference for identity and visual style, preserving the face, hairstyle, hair color, skin tone and body proportions. Use the pose reference only for gesture, balance and viewpoint, without mannequin lines or joints. Use the costume reference only for outfit, colors, garment shape and materials, without copying the outfit model's face or stance. Make clothing drape naturally with the pose. Keep the character fully clothed. Background, lighting and visual style follow the user description; if unspecified, use a simple neutral background without changing the character reference's style. No text, watermark, collage or comparison layout. Do not invent or normalize any feature not specified by the references or the user.\n${details}\n${output}`;
   return lang === 'zh'
-    ? `结合所附参考图创作一幅完整的角色插画。遵循姿势参考的动作与重心，保留服装参考的穿搭与材质细节；角色完整着装，背景简洁，不添加文字或水印。\n${details}\n${output}`
-    : `Create a finished character illustration from the attached references. Follow the pose and balance of the pose reference and the garment and material details of the costume reference. Keep the character fully clothed, with a simple background and no text or watermark.\n${details}\n${output}`;
+    ? `结合所附参考图创作一幅完整的人物图。遵循姿势参考的动作与重心，保留服装参考的穿搭、版型与材质细节；人物面部、身材与画风以用户补充描述为准，未指定时采用自然匀称的比例与跟随参考图的画风，不要默认纤细模特身材、不要美化归一、不要擅自改成插画或写真风格。人物完整着装；背景以用户描述为准，未指定时简洁中性。不添加文字或水印，未指定的特征不要发明。\n${details}\n${output}`
+    : `Create one complete character image from the attached references. Follow the pose and balance of the pose reference and the outfit, fit and material details of the costume reference. Face, body shape and visual style follow the user description; if unspecified, use natural balanced proportions and the references' style — do not default to a slim model body, beautify-normalize, or switch to illustration/photo style unasked. Keep the character fully clothed; background follows the user description, simple and neutral if unspecified. No text or watermark. Do not invent unspecified features.\n${details}\n${output}`;
 }
 
 export function generationErrorCodeForStatus(_status: number, detail = ''): string {

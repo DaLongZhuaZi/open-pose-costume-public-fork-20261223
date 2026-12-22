@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { extractUploadedReference } from './costume-extraction';
+import { analyzeCharacterProfile } from './description-library';
 import { isMineAsset, saveAssetToLibrary } from './asset-library';
 import { hasPoseDepth } from './pose-depth';
 import {
@@ -88,7 +89,13 @@ export const workshopsCopy = {
     charDescPlaceholder: '升级要求或人物描述，如：换成黑色长直发、身材更丰满 / 二十多岁东亚女性，齐肩短发，圆脸',
     charRunWithImage: '生成标准角色图',
     charRunTextOnly: '纯文字生成标准图',
-    charQuota: '生成消耗 1 次每日额度，失败自动回补。无图时按纯文字描述生成。',
+    charQuota: '有图时先分析面部与身材（1 次额度）锁定比例，确认档案后再生成（1 次），共 2 次，失败自动回补；纯文字生成 1 次。',
+    charProfile: '面部与身材档案（分析后可编辑，生成按此锁定）',
+    charProfilePlaceholder: '点「分析面部与身材」自动生成；也可手动填写面部、发型与身材比例，生成时严格按此呈现，不会纤细化。',
+    charAnalyze: '分析面部与身材',
+    charReanalyze: '重新分析',
+    charAnalyzing: '分析面部与身材中…',
+    charProfileReady: '档案已生成，可编辑修改；确认后点「生成标准角色图」。',
     charResult: '标准角色图',
     charDefaultTitle: '标准角色',
     needCharInput: '先上传/选择人物图，或填写文字描述。',
@@ -146,7 +153,13 @@ export const workshopsCopy = {
     charDescPlaceholder: 'Upgrade request or character description, e.g. long straight black hair, curvier figure',
     charRunWithImage: 'Generate character sheet',
     charRunTextOnly: 'Generate sheet from text',
-    charQuota: 'Uses 1 daily credit, refunded on failure. Without an image, generated from text only.',
+    charQuota: 'With an image: profile analysis (1 credit) locks face/body proportions, then generation (1 credit) — 2 total, refunded on failure. Text-only: 1 credit.',
+    charProfile: 'Face & body profile (editable after analysis; generation locks to it)',
+    charProfilePlaceholder: 'Run the analysis to fill this in, or type face, hair and body proportions manually. Generation follows it strictly without slimming.',
+    charAnalyze: 'Analyze face & body',
+    charReanalyze: 'Re-analyze',
+    charAnalyzing: 'Analyzing face & body…',
+    charProfileReady: 'Profile ready — edit if needed, then generate the sheet.',
     charResult: 'Standard character sheet',
     charDefaultTitle: 'Standard character',
     needCharInput: 'Upload/pick a character image, or enter a text description.',
@@ -606,6 +619,9 @@ export function CharacterWorkshopPage(props: PageProps) {
   const [source, setSource] = useState<SourceState>(emptySource);
   const [sourceError, setSourceError] = useState('');
   const [description, setDescription] = useState('');
+  const [profile, setProfile] = useState('');
+  const [analyzing, setAnalyzing] = useState(false);
+  const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [phase, setPhase] = useState('');
   const [error, setError] = useState('');
@@ -629,6 +645,8 @@ export function CharacterWorkshopPage(props: PageProps) {
       return;
     }
     setSource({ file, ref: null, name: file.name.replace(/\.[^.]+$/, ''), preview: URL.createObjectURL(file) });
+    setProfile('');
+    setNotice('');
     setSourceError('');
   }
 
@@ -638,17 +656,44 @@ export function CharacterWorkshopPage(props: PageProps) {
       try {
         const file = await resultToFile(variant.original || variant.image, item.id, 'character');
         setSource({ file, ref: null, name: item.title[lang], preview: URL.createObjectURL(file) });
+        setProfile('');
+        setNotice('');
       } catch (e) {
         setSourceError(errorText(e));
       }
       return;
     }
     setSource({ file: null, ref: item, name: item.title[lang], preview: variant.image || variant.thumbnail });
+    setProfile('');
+    setNotice('');
+  }
+
+  async function analyzeProfile(): Promise<boolean> {
+    if (!hasImage || analyzing) return false;
+    if (!requireLogin()) return false;
+    setAnalyzing(true);
+    setError('');
+    setNotice('');
+    try {
+      const file = source.file
+        || await resultToFile(frontVariant(source.ref!).original || frontVariant(source.ref!).image, source.ref!.id, 'character');
+      const result = await analyzeCharacterProfile(file);
+      setProfile(result.text);
+      setNotice(t.charProfileReady);
+      return true;
+    } catch (e) {
+      setError(errorText(e));
+      return false;
+    } finally {
+      setAnalyzing(false);
+    }
   }
 
   async function run() {
     if (!hasImage && !description.trim()) { props.notify(t.needCharInput); return; }
-    if (!requireLogin() || !configReady() || busy) return;
+    if (!requireLogin() || !configReady() || busy || analyzing) return;
+    // 有图先分析锁定面部/身材，展示档案供编辑，确认后再生成，避免归一化纤细。
+    if (hasImage && !profile.trim()) { await analyzeProfile(); return; }
     controller.current?.abort();
     const ctrl = new AbortController();
     controller.current = ctrl;
@@ -656,7 +701,7 @@ export function CharacterWorkshopPage(props: PageProps) {
     setPhase(t.running);
     setError('');
     try {
-      const prompt = hasImage ? characterSheetPrompt(description) : characterSheetFromTextPrompt(description);
+      const prompt = hasImage ? characterSheetPrompt(description, profile) : characterSheetFromTextPrompt(description);
       const file = await runWorkshopGeneration(config, source, 'character', prompt, '1536x1024', ctrl.signal,
         (p) => setPhase(p === 'queued' ? t.queued : p === 'retrying' ? t.retrying : t.running));
       if (ctrl.signal.aborted) return;
@@ -679,7 +724,7 @@ export function CharacterWorkshopPage(props: PageProps) {
         file: resultFile,
         kind: 'character',
         title: resultTitle.trim() || t.charDefaultTitle,
-        keywords: [STANDARD_CHARACTER_TAG, 'character reference sheet', source.name, description.trim()].filter(Boolean).join(' '),
+        keywords: [STANDARD_CHARACTER_TAG, 'character reference sheet', source.name, description.trim(), profile.trim().slice(0, 300)].filter(Boolean).join(' '),
         tags: [STANDARD_CHARACTER_TAG],
       });
       setSavedId(asset.id);
@@ -724,11 +769,29 @@ export function CharacterWorkshopPage(props: PageProps) {
                 onChange={(e) => setDescription(e.target.value)}
               />
             </label>
-            <button type="button" className="primary-button" disabled={busy || (!hasImage && !description.trim())} onClick={() => void run()}>
+            {hasImage && (
+              <>
+                <label className="workshop-text-field">
+                  <span>{t.charProfile}</span>
+                  <textarea
+                    value={profile}
+                    placeholder={t.charProfilePlaceholder}
+                    rows={6}
+                    onChange={(e) => setProfile(e.target.value)}
+                  />
+                </label>
+                <button type="button" className="secondary-button" disabled={busy || analyzing} onClick={() => void analyzeProfile()}>
+                  {analyzing ? <LoaderCircle size={16} className="spinner" /> : <ScanFace size={16} />}
+                  {analyzing ? t.charAnalyzing : profile.trim() ? t.charReanalyze : t.charAnalyze}
+                </button>
+              </>
+            )}
+            <button type="button" className="primary-button" disabled={busy || analyzing || (!hasImage && !description.trim())} onClick={() => void run()}>
               {busy ? <LoaderCircle size={16} className="spinner" /> : <ScanFace size={16} />}
               {busy ? phase || t.running : hasImage ? t.charRunWithImage : t.charRunTextOnly}
             </button>
             <p className="analyze-quota">{t.charQuota}</p>
+            {notice && <p className="analyze-quota" role="status">{notice}</p>}
             {sourceError && <p className="studio-inline-error" role="alert">{sourceError}</p>}
             {error && <p className="studio-inline-error analyze-error" role="alert">{error}</p>}
           </div>

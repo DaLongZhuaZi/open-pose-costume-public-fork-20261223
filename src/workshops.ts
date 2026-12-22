@@ -13,7 +13,7 @@ export const poseExtractionPrompt = `Extract only the body pose from the attache
 Show exactly one complete full-body figure as a smooth, matte light-gray mannequin with clean contour line work, centered on a plain white or very light background, with comfortable margins so nothing is cropped at the frame edges.
 Preserve the original pose as faithfully as possible: the same single viewpoint and framing, head tilt and facing direction, torso twist, shoulder and hip orientation, weight distribution, every arm, elbow, wrist and hand position, every leg, knee, ankle and foot position, and the same occlusion relationships between limbs and body.
 Remove the person's face, hair, skin, identity, clothing, shoes, accessories, props and the original background. The mannequin is unclothed but featureless and non-sexualized, like an artist's pose-reference doll: no facial features, no hair, no garment details, no text, labels or borders.
-Do not beautify, straighten, mirror or otherwise change the pose, and do not add extra figures, extra limbs, inset views or other angles.`;
+Do not beautify, straighten, mirror or otherwise change the pose, and do not add extra figures, extra limbs, inset views or other angles. The mannequin's own body proportions are generic and carry no body-shape information; only the pose matters.`;
 
 // 姿势解析：可指定只解析图中某个人物 / 某部分动作。
 export function poseParsePrompt(target = ''): string {
@@ -26,7 +26,7 @@ export function poseParsePrompt(target = ''): string {
 export function poseTweakPrompt(instruction: string): string {
   return `Redraw the attached pose reference with this adjustment: ${instruction.trim()}.
 Keep the exact same style: one complete full-body figure as a smooth, matte light-gray mannequin with clean contour line work, centered on a plain white or very light background, comfortable margins, nothing cropped.
-Apply ONLY the requested adjustment. Every body part, joint angle, head direction, weight distribution and occlusion relationship not mentioned in the adjustment must stay exactly as in the reference. Keep the same viewpoint and framing unless the adjustment explicitly asks to change the camera.
+Apply ONLY the requested adjustment. Do not slim, reshape or beautify the figure, and do not change its proportions beyond what the adjustment requires. Every body part, joint angle, head direction, weight distribution and occlusion relationship not mentioned in the adjustment must stay exactly as in the reference. Keep the same viewpoint and framing unless the adjustment explicitly asks to change the camera.
 No face, hair, skin, clothing, shoes, accessories, props, text, labels or borders. Do not add extra figures, extra limbs, inset views or other angles.`;
 }
 
@@ -35,17 +35,24 @@ No face, hair, skin, clothing, shoes, accessories, props, text, labels or border
 export const CHARACTER_SHEET_OUTFIT =
   '全身视角穿同一套贴身哑光中性灰连体运动塑形服（form-fitting matte neutral-gray athletic bodysuit, full coverage, modest athletic wear, like a 3D character base mesh / sculpture modeling reference）：面料紧贴身体轮廓，清晰呈现肩宽、胸腰臀曲线、腰线、臀腿线条与整体身材比例，如雕塑素体般凸显体型特点；全覆盖、无图案、无装饰、无褶皱堆叠，不露皮肤细节。面部特写保留妆容与发型特征';
 
-const SHEET_COMMON = `四个视角必须是同一个人：五官、脸型、发型发色、肤色、体型比例完全一致，${CHARACTER_SHEET_OUTFIT}，站姿自然放松。纯白背景、统一柔和光线、写实摄影质感，各视角完整入画不裁断、间距均匀。不要文字、标签、边框、水印，不要其他人物。`;
+const SHEET_COMMON = `四个视角必须是同一个人：五官、脸型、发型发色、肤色、体型比例完全一致，${CHARACTER_SHEET_OUTFIT}，站姿自然放松。纯白背景、统一柔和光线，画风跟随参考图（写实/插画等不擅自改变），各视角完整入画不裁断、间距均匀。不要文字、标签、边框、水印，不要其他人物。`;
+
+// 身材/身份锁定：防模型把参考图人物归一化美化成纤细模板（用户实测丰满原图变纤细）。
+export const CHARACTER_IDENTITY_LOCK =
+  '身份与身材锁定（最高优先级）：生成的人物必须是参考图中的同一个人——面部身份、五官、脸型、发型发色、妆容与参考图一致，不要换成另一张脸；身材比例与参考图完全一致：肩宽、胸部饱满程度、腰肢粗细、胯宽臀围、腰臀比、大腿小腿粗细、整体丰满或纤细程度都按参考图原样呈现。禁止纤细化、禁止美化归一、禁止把身材修成标准模特比例、禁止改变胸腰臀比例、禁止缩小胸部体积或压平曲线、禁止剪短或改变发型长度；参考图身材丰满曲线突出，标准图就必须同样丰满、曲线同样突出，塑形服紧贴呈现真实曲线，不要把曲线压平或收细。';
 
 // 标准角色图：同一人物多角度参考（正面/侧面/背面全身 + 面部特写）。
-export function characterSheetPrompt(description = ''): string {
+// profile 为生成前视觉分析的面部/身材档案（页面可编辑），注入后按档案锁定比例。
+export function characterSheetPrompt(description = '', profile = ''): string {
   const extra = description.trim();
-  return `把所附人物图解析成一张标准角色参考图（character reference sheet）：同一位人物在同一张图内以四个视角并排展示——正面全身、侧面全身、背面全身、面部特写。${SHEET_COMMON}${extra ? `\n升级要求（在保持同一人物身份的基础上按此调整）：${extra}。调整要同时体现在全部四个视角上并保持一致；若升级要求明确指定了服装，则按指定服装替换灰色塑形服，否则保持塑形服。` : ''}`;
+  const archive = profile.trim();
+  return `把所附人物图解析成一张标准角色参考图（character reference sheet）：同一位人物在同一张图内以四个视角并排展示——正面全身、侧面全身、背面全身、面部特写。${SHEET_COMMON}
+${CHARACTER_IDENTITY_LOCK}${archive ? `\n人物特征档案（生成前对参考图的分析，四个视角都必须严格按此呈现面部、发型与身材比例，不得弱化其中写明的丰满程度与曲线）：${archive}` : ''}${extra ? `\n升级要求（在保持同一人物身份与身材比例的基础上按此调整，未提及的面部与身材特征一律保持参考图原样）：${extra}。调整要同时体现在全部四个视角上并保持一致；若升级要求明确指定了服装，则按指定服装替换灰色塑形服，否则保持塑形服。` : ''}`;
 }
 
 // 纯文字描述生成标准角色图（无参考图时后端要求至少一个参考，前端走占位参考通道时使用同一提示词）。
 export function characterSheetFromTextPrompt(description: string): string {
-  return `根据以下文字描述创作一位人物，并生成一张标准角色参考图（character reference sheet）：同一位人物在同一张图内以四个视角并排展示——正面全身、侧面全身、背面全身、面部特写。${SHEET_COMMON}若人物描述明确指定了服装，则按指定服装替换灰色塑形服，否则保持塑形服。\n人物描述：${description.trim()}。`;
+  return `根据以下文字描述创作一位人物，并生成一张标准角色参考图（character reference sheet）：同一位人物在同一张图内以四个视角并排展示——正面全身、侧面全身、背面全身、面部特写。${SHEET_COMMON}身材比例严格按人物描述呈现：描述写丰满就丰满、写纤细就纤细，禁止自行纤细化或美化归一；描述未提及身材时采用匀称自然的比例，不要默认纤细模特身材；描述未提及画风时采用自然写实风格。若人物描述明确指定了服装，则按指定服装替换灰色塑形服，否则保持塑形服。\n人物描述：${description.trim()}。`;
 }
 
 export const STANDARD_CHARACTER_TAG = '标准角色图';
@@ -59,6 +66,6 @@ export function isStandardCharacterText(text: string): boolean {
 // 灰色塑形服只是体型/曲线参考，最终服装以服饰槽为准，不画进成图。
 export function standardCharacterDeclaration(lang: Lang): string {
   return lang === 'zh'
-    ? '此人物参考是一张标准角色图：同一人物在同一张图中有正面/侧面/背面/面部特写多个角度，它们是同一个人，不要把多个角度当成多个人。只生成一个人物、一个视角，姿势严格按姿势参考，身份、发型与体型曲线以标准图为准，不要复制标准图的多面板布局。标准图中贴身的灰色塑形服只是体型参考，最终服装严格以服饰参考为准，不要把灰色塑形服画进成图（除非服饰参考本身就是它）。'
-    : 'This character reference is a standard character sheet: the same person shown from front, side and back plus a face close-up in one image. They are one person, not several people. Generate exactly one person in one viewpoint, following the pose reference strictly, with identity, hairstyle and body curves/proportions from the sheet. Do not copy the multi-panel layout. The form-fitting gray bodysuit in the sheet is only a body-shape reference: the final outfit must follow the costume reference exactly, and the gray bodysuit must not appear in the result (unless the costume reference itself is that bodysuit).';
+    ? '此人物参考是一张标准角色图：同一人物在同一张图中有正面/侧面/背面/面部特写多个角度，它们是同一个人，不要把多个角度当成多个人。只生成一个人物、一个视角，姿势严格按姿势参考，身份、发型与体型曲线以标准图为准原样呈现，禁止纤细化或美化归一，不要复制标准图的多面板布局。标准图中贴身的灰色塑形服只是体型参考，最终服装严格以服饰参考为准，不要把灰色塑形服画进成图（除非服饰参考本身就是它）。'
+    : 'This character reference is a standard character sheet: the same person shown from front, side and back plus a face close-up in one image. They are one person, not several people. Generate exactly one person in one viewpoint, following the pose reference strictly, with identity, hairstyle and body curves/proportions exactly as in the sheet — do not slim or beautify-normalize. Do not copy the multi-panel layout. The form-fitting gray bodysuit in the sheet is only a body-shape reference: the final outfit must follow the costume reference exactly, and the gray bodysuit must not appear in the result (unless the costume reference itself is that bodysuit).';
 }
