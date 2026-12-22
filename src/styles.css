@@ -5511,3 +5511,48 @@ dialog::backdrop {
   .description-category { width: 100%; }
   .description-actions button, .description-item-actions button, .description-footer button, .description-entry-actions button { width: 100%; white-space: normal; }
 }
+
+/* 一图解析页面 */
+.analyze-main { padding: 28px clamp(16px, 4vw, 48px) 64px; }
+.analyze-page { max-width: 1180px; margin: 0 auto; min-width: 0; }
+.analyze-head h2 { font-size: 29px; font-weight: 600; letter-spacing: -0.7px; margin: 9px 0 8px; }
+.analyze-head p { font-size: 13px; color: var(--muted); line-height: 1.8; max-width: 720px; }
+.analyze-upload-row { display: flex; flex-wrap: wrap; gap: 18px; margin: 22px 0; align-items: stretch; }
+.analyze-upload { position: relative; flex: 0 1 340px; min-width: 0; min-height: 300px; padding: 14px; border: 1px dashed var(--border, #ccc); border-radius: 14px; background: transparent; color: inherit; font: inherit; cursor: pointer; display: grid; place-items: center; }
+.analyze-upload img { max-width: 100%; max-height: 420px; object-fit: contain; border-radius: 10px; }
+.analyze-upload-empty { display: grid; place-items: center; gap: 9px; text-align: center; padding: 18px; }
+.analyze-upload-empty small { color: var(--muted); line-height: 1.6; }
+.analyze-replace { position: absolute; right: 12px; bottom: 12px; display: inline-flex; align-items: center; gap: 5px; padding: 6px 10px; border-radius: 999px; background: #ffffffeb; font-size: 12px; }
+.analyze-actions { flex: 1 1 240px; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 12px; justify-content: center; }
+.analyze-actions button { min-width: 0; max-width: 100%; }
+.analyze-quota { font-size: 12.5px; color: var(--muted); line-height: 1.75; margin: 0; max-width: 460px; }
+.analyze-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.analyze-card { border: 1px solid var(--line, #e3e6ee); border-radius: 14px; padding: 16px; min-width: 0; display: flex; flex-direction: column; gap: 10px; background: #fff; }
+.analyze-card header { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.analyze-card header strong { font-size: 15px; }
+.analyze-status { margin-left: auto; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.analyze-status-running { color: #b26a00; }
+.analyze-status-success { color: #1c7c43; }
+.analyze-status-error { color: #c0392b; }
+.analyze-lane-hint { font-size: 12px; color: var(--muted); line-height: 1.65; margin: 0; }
+.analyze-preview { display: grid; place-items: center; min-height: 280px; border: 1px solid var(--line, #e3e6ee); border-radius: 10px; overflow: hidden; background: #fafbfc; }
+.analyze-preview img { max-width: 100%; max-height: 420px; object-fit: contain; }
+.analyze-preview-empty { display: grid; place-items: center; gap: 8px; color: var(--muted); }
+.analyze-description { width: 100%; min-width: 0; min-height: 280px; padding: 11px 12px; border: 1px solid var(--line, #e3e6ee); border-radius: 10px; background: #fafbfc; color: inherit; font: inherit; font-size: 13.5px; line-height: 1.75; resize: vertical; box-sizing: border-box; }
+.analyze-error { white-space: pre-wrap; word-break: break-word; }
+.analyze-title-field { display: grid; gap: 6px; font-size: 12px; color: var(--muted); }
+.analyze-title-field input { width: 100%; min-width: 0; box-sizing: border-box; padding: 9px 11px; border: 1px solid var(--line, #e3e6ee); border-radius: 8px; background: transparent; color: inherit; font: inherit; font-size: 13.5px; }
+.analyze-card-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; }
+.analyze-card-actions button { flex: 1 1 120px; min-width: 0; max-width: 100%; white-space: normal; }
+@media (max-width: 900px) {
+  .analyze-grid { grid-template-columns: 1fr; }
+  .analyze-upload { flex-basis: 100%; min-height: 240px; }
+  .analyze-actions { align-items: stretch; }
+  .analyze-actions button { width: 100%; }
+}
+@media (max-width: 640px) {
+  .analyze-main { padding: 20px 14px 96px; }
+  .analyze-card-actions { display: grid; grid-template-columns: 1fr 1fr; }
+  .analyze-card-actions button { width: 100%; }
+  .mobile-bottom-nav { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}

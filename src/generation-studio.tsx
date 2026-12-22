@@ -436,6 +436,7 @@ export function GenerationStudio({
   onCancel,
   onRestore,
   notify,
+  appliedDescription,
 }: {
   lang: Lang;
   references: ImageReference[];
@@ -463,12 +464,16 @@ export function GenerationStudio({
   onCancel: () => void;
   onRestore: (record: GenerationRecord, references: ImageReference[], source: string) => void;
   notify: (message: string) => void;
+  appliedDescription?: { text: string; nonce: number } | null;
 }) {
   const t = studioCopy[lang],
     g = generationCopy[lang];
   const [picker, setPicker] = useState<Kind | null>(null);
   const [style, setStyle] = useState<Style>('follow');
   const [extra, setExtra] = useState('');
+  useEffect(() => {
+    if (appliedDescription) setExtra(appliedDescription.text);
+  }, [appliedDescription]);
   const [descriptionDialog, setDescriptionDialog] = useState<'list' | 'analyze' | null>(null);
   const [customPrompt, setCustomPrompt] = useState<{ text: string; references: string } | null>(
     null,

@@ -23,6 +23,7 @@ import {
   PersonStanding,
   Plus,
   RotateCcw,
+  ScanSearch,
   Search,
   Shirt,
   Sparkles,
@@ -35,6 +36,7 @@ import { hasPoseDepth, isDepthVariant, withPoseDepth } from './pose-depth';
 import { Modal, RemoteImage } from './ui';
 import { ImageSettings, ImageSettingsButton } from './generation-ui';
 import { GenerationStudio } from './generation-studio';
+import { ImageAnalysisPage, analyzeCopy } from './image-analysis-ui';
 import { studioCopy } from './studio-copy';
 import { extractCostume } from './costume-extraction';
 import { extractPose } from './pose-extraction';
@@ -117,7 +119,7 @@ export default function App() {
   const [failed, setFailed] = useState(false);
   const [reload, setReload] = useState(0);
   const [view, setView] = useState<View>(
-    ['pose', 'costume', 'character', 'saved', 'studio'].includes(viewParam || '')
+    ['pose', 'costume', 'character', 'saved', 'studio', 'analyze'].includes(viewParam || '')
       ? (viewParam as View)
       : 'all',
   );
@@ -169,6 +171,7 @@ export default function App() {
   const [characterLoading, setCharacterLoading] = useState(false);
   const [characterError, setCharacterError] = useState('');
   const [studioAngle, setStudioAngle] = useState('front');
+  const [appliedDescription, setAppliedDescription] = useState<{ text: string; nonce: number } | null>(null);
   const characterTask = useRef(0);
   const extractionTask = useRef(0);
   const [panel, setPanel] = useState<'project' | 'settings' | 'usage' | 'guide' | null>(null);
@@ -648,9 +651,13 @@ export default function App() {
     },
   ];
   const pageTitle =
-    view === 'studio' ? studioCopy[lang].title : navItems.find((item) => item.key === view)!.label;
+    view === 'studio'
+      ? studioCopy[lang].title
+      : view === 'analyze'
+        ? analyzeCopy[lang].title
+        : navItems.find((item) => item.key === view)!.label;
   const projectOpen = panel === 'project';
-  const mobileLibraryActive = !projectOpen && view !== 'studio' && view !== 'saved';
+  const mobileLibraryActive = !projectOpen && view !== 'studio' && view !== 'saved' && view !== 'analyze';
 
   function changeView(next: View) {
     setSelectedId(null);
@@ -973,6 +980,12 @@ export default function App() {
     setView('studio');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
+  function openAnalyze() {
+    setSelectedId(null);
+    setPanel(null);
+    setView('analyze');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
   function chooseStudioReference(item: Reference, angle = 'front') {
     if (item.kind === 'costume' || item.kind === 'pose') {
       cancelExtraction();
@@ -1096,6 +1109,14 @@ export default function App() {
           <span>{studioCopy[lang].title}</span>
           <small>{boardCount}/3</small>
         </button>
+        <button
+          className={`nav-item board-nav ${view === 'analyze' ? 'active' : ''}`}
+          onClick={openAnalyze}
+        >
+          <ScanSearch size={19} />
+          <span>{analyzeCopy[lang].title}</span>
+          <small>3</small>
+        </button>
         <div className="sidebar-bottom">
           <div className="content-switch">
             <label>
@@ -1199,6 +1220,14 @@ export default function App() {
           <span>{studioCopy[lang].title}</span>
         </button>
         <button
+          className={!projectOpen && view === 'analyze' ? 'active' : ''}
+          aria-current={!projectOpen && view === 'analyze' ? 'page' : undefined}
+          onClick={openAnalyze}
+        >
+          <ScanSearch size={21} strokeWidth={!projectOpen && view === 'analyze' ? 2.4 : 1.9} />
+          <span>{analyzeCopy[lang].title}</span>
+        </button>
+        <button
           className={!projectOpen && view === 'saved' ? 'active' : ''}
           aria-current={!projectOpen && view === 'saved' ? 'page' : undefined}
           onClick={() => {
@@ -1285,7 +1314,7 @@ export default function App() {
           </div>
         </header>
 
-        <main className={`library-main library-main-${view}`} hidden={view === 'studio'}>
+        <main className={`library-main library-main-${view}`} hidden={view === 'studio' || view === 'analyze'}>
           {showHero && (
             <section className="intro" aria-label={t.brand}>
               <div className="intro-copy">
@@ -1682,6 +1711,24 @@ export default function App() {
             </button>
           </footer>
         </main>
+        <main className="analyze-main" hidden={view !== 'analyze'}>
+          <ImageAnalysisPage
+            lang={lang}
+            config={imageConfig}
+            onApplyFile={(file, kind) => {
+              void applyReferenceFile(file, kind).then((ok) => {
+                if (ok) openStudio();
+              });
+            }}
+            onApplyDescription={(text) => {
+              setAppliedDescription({ text, nonce: Date.now() });
+              openStudio();
+            }}
+            onSaved={() => void refreshCatalog()}
+            onLoginRequired={() => setPanel('settings')}
+            notify={notify}
+          />
+        </main>
         <main className="studio-main" hidden={view !== 'studio'}>
           <GenerationStudio
             lang={lang}
@@ -1709,6 +1756,7 @@ export default function App() {
             onRun={(references, prompt, options) => void runGeneration(references, prompt, options)}
             onCancel={cancelGeneration}
             notify={notify}
+            appliedDescription={appliedDescription}
             onRestore={(record, references, source) => {
               if (generationJob?.status === 'loading') return;
               characterTask.current++;
