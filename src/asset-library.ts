@@ -52,12 +52,16 @@ export async function saveAssetToLibrary(input: {
   kind: Kind;
   title: string;
   keywords?: string;
+  category?: string;
+  tags?: string[];
 }): Promise<SavedAsset> {
   const form = new FormData();
   form.set('image', input.file, input.file.name || 'asset.png');
   form.set('kind', input.kind);
   form.set('title', input.title.trim());
   if (input.keywords?.trim()) form.set('keywords', input.keywords.trim());
+  if (input.category?.trim()) form.set('category', input.category.trim());
+  if (input.tags?.length) form.set('tags', input.tags.join(','));
   return (await apiFetch('/assets', { method: 'POST', body: form })).json();
 }
 

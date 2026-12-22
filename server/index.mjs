@@ -14,7 +14,12 @@ import { createHistoryStoreFromEnv } from './history-store.mjs';
 import { createReferenceLoader, ReferenceError } from './reference-loader.mjs';
 import { AssetStore, mergeCatalog } from './asset-store.mjs';
 import { DescriptionStore } from './description-store.mjs';
-import { analyzeImage, DescribeError } from './describe-provider.mjs';
+import {
+  analyzeImage,
+  COSTUME_COMPONENTS_PROMPT,
+  DescribeError,
+  parseCostumeComponents,
+} from './describe-provider.mjs';
 import { createToolCaller, handleMcpMessage } from './mcp-core.mjs';
 import { sanitizeUpstreamDetail, upstreamErrorDetail } from './upstream-error.mjs';
 import { createSiteGate, GateError, isCaptchaQueueTimeout } from './site-gate.mjs';
@@ -825,6 +830,45 @@ async function analyzeDescription(request, response) {
   }
 }
 
+// 服装拆解：识别组件清单（magpie 视觉，计额度 1 次、失败回补，上游原文透传）。
+async function analyzeCostumeComponents(request, response) {
+  requireSiteAuth(request);
+  if (store.remaining() <= 0)
+    throw new ApiError(429, 'daily_limit_reached', `今日本站额度已用完（每日 ${store.dailyLimit} 次），请明天再试。`);
+  const { image } = await assetInputFromRequest(request);
+  if (!image) throw new ApiError(400, 'image_required', '缺少图片（multipart image 文件、image_url 或 image_base64）。');
+  const normalized = await normalizeImage(image.bytes);
+  const id = randomUUID();
+  const now = Date.now();
+  store.insert({
+    id, route: 'analyze', model: VISION_MODEL,
+    prompt: '服装拆解：识别组件清单（分析）', size: 'auto', quality: 'auto',
+    refs: [], createdAt: now,
+  });
+  try {
+    store.updateStatus(id, 'generating');
+    const text = await analyzeImage({
+      imageBytes: normalized, mime: 'image/webp',
+      baseUrl: VISION_BASE_URL, apiKey: VISION_API_KEY, model: VISION_MODEL,
+      prompt: COSTUME_COMPONENTS_PROMPT,
+    });
+    const components = parseCostumeComponents(text);
+    if (!components.length)
+      throw new ApiError(502, 'components_not_found', '未能从图中识别出服装组件，请换一张更清晰的服装图重试。');
+    store.updateStatus(id, 'succeeded');
+    return json(response, 200, { components, remaining: store.remaining(), dailyLimit: store.dailyLimit });
+  } catch (error) {
+    const failure = error instanceof DescribeError
+      ? new ApiError(error.status, 'provider_failed', error.detail, error.source)
+      : error instanceof ApiError ? error : new ApiError(502, 'internal_error');
+    store.updateStatus(id, 'failed', {
+      errorCode: failure.code, errorDetail: failure.detail || failure.code,
+      errorSource: failure.source || 'site', errorStatus: failure.status,
+    });
+    throw failure;
+  }
+}
+
 async function descriptionsRoute(request, response, url) {
   if (request.method === 'POST' && url.pathname === '/api/descriptions/analyze')
     return analyzeDescription(request, response);
@@ -981,6 +1025,8 @@ const server = createServer(async (request, response) => {
     }
     if (url.pathname.startsWith('/api/assets')) return await assetsRoute(request, response, url);
     if (url.pathname.startsWith('/api/descriptions')) return await descriptionsRoute(request, response, url);
+    if (request.method === 'POST' && url.pathname === '/api/costume-components/analyze')
+      return await analyzeCostumeComponents(request, response);
     const historyOneMatch = url.pathname.match(/^\/api\/history\/([0-9a-f-]{36})$/i);
     if (request.method === 'GET' && historyOneMatch) {
       requireSiteAuth(request);

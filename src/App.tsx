@@ -24,6 +24,7 @@ import {
   Plus,
   RotateCcw,
   ScanSearch,
+  Scissors,
   Search,
   Shirt,
   Sparkles,
@@ -37,6 +38,7 @@ import { Modal, RemoteImage } from './ui';
 import { ImageSettings, ImageSettingsButton } from './generation-ui';
 import { GenerationStudio } from './generation-studio';
 import { ImageAnalysisPage, analyzeCopy } from './image-analysis-ui';
+import { CostumeWorkshopPage, workshopCopy } from './costume-workshop-ui';
 import { studioCopy } from './studio-copy';
 import { extractCostume } from './costume-extraction';
 import { extractPose } from './pose-extraction';
@@ -119,7 +121,7 @@ export default function App() {
   const [failed, setFailed] = useState(false);
   const [reload, setReload] = useState(0);
   const [view, setView] = useState<View>(
-    ['pose', 'costume', 'character', 'saved', 'studio', 'analyze'].includes(viewParam || '')
+    ['pose', 'costume', 'character', 'saved', 'studio', 'analyze', 'workshop'].includes(viewParam || '')
       ? (viewParam as View)
       : 'all',
   );
@@ -655,9 +657,11 @@ export default function App() {
       ? studioCopy[lang].title
       : view === 'analyze'
         ? analyzeCopy[lang].title
-        : navItems.find((item) => item.key === view)!.label;
+        : view === 'workshop'
+          ? workshopCopy[lang].title
+          : navItems.find((item) => item.key === view)!.label;
   const projectOpen = panel === 'project';
-  const mobileLibraryActive = !projectOpen && view !== 'studio' && view !== 'saved' && view !== 'analyze';
+  const mobileLibraryActive = !projectOpen && view !== 'studio' && view !== 'saved' && view !== 'analyze' && view !== 'workshop';
 
   function changeView(next: View) {
     setSelectedId(null);
@@ -986,6 +990,12 @@ export default function App() {
     setView('analyze');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
+  function openWorkshop() {
+    setSelectedId(null);
+    setPanel(null);
+    setView('workshop');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
   function chooseStudioReference(item: Reference, angle = 'front') {
     if (item.kind === 'costume' || item.kind === 'pose') {
       cancelExtraction();
@@ -1117,6 +1127,14 @@ export default function App() {
           <span>{analyzeCopy[lang].title}</span>
           <small>3</small>
         </button>
+        <button
+          className={`nav-item board-nav ${view === 'workshop' ? 'active' : ''}`}
+          onClick={openWorkshop}
+        >
+          <Scissors size={19} />
+          <span>{workshopCopy[lang].title}</span>
+          <small>2</small>
+        </button>
         <div className="sidebar-bottom">
           <div className="content-switch">
             <label>
@@ -1228,6 +1246,14 @@ export default function App() {
           <span>{analyzeCopy[lang].title}</span>
         </button>
         <button
+          className={!projectOpen && view === 'workshop' ? 'active' : ''}
+          aria-current={!projectOpen && view === 'workshop' ? 'page' : undefined}
+          onClick={openWorkshop}
+        >
+          <Scissors size={21} strokeWidth={!projectOpen && view === 'workshop' ? 2.4 : 1.9} />
+          <span>{workshopCopy[lang].title}</span>
+        </button>
+        <button
           className={!projectOpen && view === 'saved' ? 'active' : ''}
           aria-current={!projectOpen && view === 'saved' ? 'page' : undefined}
           onClick={() => {
@@ -1306,7 +1332,7 @@ export default function App() {
           </div>
         </header>
 
-        <main className={`library-main library-main-${view}`} hidden={view === 'studio' || view === 'analyze'}>
+        <main className={`library-main library-main-${view}`} hidden={view === 'studio' || view === 'analyze' || view === 'workshop'}>
           {showHero && (
             <section className="intro" aria-label={t.brand}>
               <div className="intro-copy">
@@ -1715,6 +1741,21 @@ export default function App() {
             onApplyDescription={(text) => {
               setAppliedDescription({ text, nonce: Date.now() });
               openStudio();
+            }}
+            onSaved={() => void refreshCatalog()}
+            onLoginRequired={() => setPanel('settings')}
+            notify={notify}
+          />
+        </main>
+        <main className="analyze-main" hidden={view !== 'workshop'}>
+          <CostumeWorkshopPage
+            lang={lang}
+            config={imageConfig}
+            items={eligible}
+            onApplyFile={(file) => {
+              void applyReferenceFile(file, 'costume').then((ok) => {
+                if (ok) openStudio();
+              });
             }}
             onSaved={() => void refreshCatalog()}
             onLoginRequired={() => setPanel('settings')}

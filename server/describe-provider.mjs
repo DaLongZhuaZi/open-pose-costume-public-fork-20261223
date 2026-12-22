@@ -30,14 +30,23 @@ export class DescribeError extends Error {
   }
 }
 
-export function buildDescribeRequest({ model, imageBytes, mime = 'image/webp' }) {
+export const COSTUME_COMPONENTS_PROMPT = `请仔细观察这张服装/穿搭图片，识别图中所有独立的服装组件单品（上衣、下装、外套、连衣裙、鞋、包、帽、围巾、腰带、首饰配饰等），逐件列出。
+
+要求：
+- 只列图中真实可见的单品，不要编造；同一类多件分别列（如左右鞋算一双只列一条）。
+- 每件给出：type（组件类型，只能从「上衣/下装/外套/连衣裙/鞋履/包袋/帽子/配饰/其他」中选）、label（中文名称，含颜色与款式，如「米色长款风衣」）、description（一句简述：颜色、材质感、版型、标志性细节）。
+- 最多列 10 件，按从上到下、从主体到配饰排序。
+- 只输出 JSON 数组，不要解释、不要 Markdown 代码块，格式：
+[{"type":"外套","label":"米色长款风衣","description":"米色及膝长款，翻领双排扣，腰带收腰"}]`;
+
+export function buildDescribeRequest({ model, imageBytes, mime = 'image/webp', prompt = DESCRIBE_BODY_PROMPT }) {
   return {
     model,
     messages: [
       {
         role: 'user',
         content: [
-          { type: 'text', text: DESCRIBE_BODY_PROMPT },
+          { type: 'text', text: prompt },
           {
             type: 'image_url',
             image_url: { url: `data:${mime};base64,${Buffer.from(imageBytes).toString('base64')}` },
@@ -63,6 +72,34 @@ export function parseDescribeResult(payload) {
   return null;
 }
 
+const COMPONENT_TYPES = ['上衣', '下装', '外套', '连衣裙', '鞋履', '包袋', '帽子', '配饰', '其他'];
+
+// 解析视觉模型返回的组件清单：容忍代码块/前后缀文字，逐项清洗去重，上限 10 件。
+export function parseCostumeComponents(text) {
+  if (typeof text !== 'string') return [];
+  const start = text.indexOf('[');
+  const end = text.lastIndexOf(']');
+  if (start < 0 || end <= start) return [];
+  let rows;
+  try { rows = JSON.parse(text.slice(start, end + 1)); } catch { return []; }
+  if (!Array.isArray(rows)) return [];
+  const seen = new Set();
+  const components = [];
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue;
+    const label = String(row.label || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 60);
+    if (!label || seen.has(label)) continue;
+    seen.add(label);
+    components.push({
+      type: COMPONENT_TYPES.includes(row.type) ? row.type : '其他',
+      label,
+      description: String(row.description || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 200),
+    });
+    if (components.length >= 10) break;
+  }
+  return components;
+}
+
 // analyzeImage: 返回描述文本；失败抛 DescribeError（上游原文已脱敏）。
 export async function analyzeImage({
   imageBytes,
@@ -72,6 +109,7 @@ export async function analyzeImage({
   model,
   fetchImpl = fetch,
   timeoutMs = 120_000,
+  prompt = DESCRIBE_BODY_PROMPT,
 }) {
   if (!apiKey) throw new DescribeError(503, '图片分析服务未配置凭据，请联系维护者。', 'site');
   const url = `${String(baseUrl || '').replace(/\/+$/, '')}/chat/completions`;
@@ -85,7 +123,7 @@ export async function analyzeImage({
         'Content-Type': 'application/json',
         Accept: 'application/json',
       },
-      body: JSON.stringify(buildDescribeRequest({ model, imageBytes, mime })),
+      body: JSON.stringify(buildDescribeRequest({ model, imageBytes, mime, prompt })),
     });
   } catch (error) {
     throw new DescribeError(

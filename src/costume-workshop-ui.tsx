@@ -1,0 +1,966 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Bookmark,
+  Check,
+  ImagePlus,
+  Layers,
+  LoaderCircle,
+  Puzzle,
+  RotateCcw,
+  Scissors,
+  Search,
+  Shirt,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { extractUploadedReference } from './costume-extraction';
+import { isMineAsset, saveAssetToLibrary } from './asset-library';
+import {
+  formatGenerationError,
+  generateReferenceImage,
+  getSiteToken,
+  ImageGenerationError,
+  normalizeImageConfig,
+  validateReferenceFile,
+} from './generation';
+import type { ImageConfig, ImageReference } from './generation';
+import { generationCopy } from './generation-copy';
+import {
+  analyzeCostumeComponents,
+  anyComponentRunning,
+  componentExtractionPrompt,
+  componentFailed,
+  componentPhase,
+  componentRemoved,
+  componentRenamed,
+  componentSaved,
+  componentSaving,
+  componentStarted,
+  componentSucceeded,
+  componentToggled,
+  componentsFromAnalysis,
+  FUSION_MAX,
+  FUSION_MIN,
+  fusionAdd,
+  fusionMove,
+  fusionPrompt,
+  fusionReady,
+  fusionRemove,
+  pendingComponents,
+  selectedComponentCount,
+  unsavedComponents,
+} from './costume-workshop';
+import type { CostumeComponent, FusionItem } from './costume-workshop';
+import type { Lang, Reference } from './types';
+
+const copy = {
+  zh: {
+    title: '服装工坊',
+    intro: '拆解：把一套服装识别并拆成单个组件单品图。融合：把任意单品组合成一套完整套装。结果都可保存到服饰库或应用到一键生图。',
+    decompose: '服装拆解',
+    fuse: '服装融合',
+    uploadSource: '上传服装/穿搭图',
+    uploadHint: '点击选择，或拖拽、粘贴。PNG、JPG、WebP，最大 10 MB。',
+    replace: '更换图片',
+    orPickLibrary: '或从服饰库选择',
+    searchLibrary: '搜索服饰库…',
+    mineOnly: '只看我的素材',
+    recognize: '识别组件',
+    recognizing: '识别中…',
+    recognizeQuota: '识别组件消耗 1 次每日额度，失败自动回补。',
+    components: '组件清单',
+    extract: '拆解提取',
+    extractQuota: (n: number) => `将串行提取 ${n} 件，每件消耗 1 次额度，失败各自回补；已提取成功的不重复扣。`,
+    selectAtLeastOne: '至少勾选一件组件再提取。',
+    needSource: '先上传图片或从服饰库选一套服装。',
+    loginRequired: '请先登录本站后再操作（在生图设置里登录）。',
+    invalid: '图片无效：仅支持 PNG、JPG、WebP，最大 10 MB。',
+    waiting: '等待提取',
+    queued: '排队中…',
+    running: '提取中…',
+    retrying: '自动重试中…',
+    done: '完成',
+    failed: '失败',
+    retry: '单独重试',
+    reextract: '重新提取',
+    save: '保存到服饰库',
+    saved: '已保存',
+    saving: '保存中…',
+    saveAll: '一键全部保存',
+    saveAllDone: '已全部保存到服饰库',
+    saveFailed: '保存失败，请确认已登录本站后重试。',
+    apply: '应用到一键生图',
+    applied: '已应用到一键生图',
+    titleLabel: '素材标题',
+    seconds: '秒',
+    fusionPick: '从服饰库多选单品',
+    fusionUpload: '上传单品图',
+    fusionList: '组件清单',
+    fusionEmpty: '还没有组件，从上方服饰库点选或上传单品图加入。',
+    fusionCount: (n: number) => `已选 ${n}/${FUSION_MAX} 件（至少 ${FUSION_MIN} 件）`,
+    fusionFull: `最多 ${FUSION_MAX} 件组件。`,
+    supplement: '补充描述（可选，如风格、季节）',
+    supplementPlaceholder: '例如：秋冬通勤风，色调统一',
+    fuseRun: '融合为套装',
+    fuseAgain: '重新融合',
+    fusing: '融合中…',
+    fuseQuota: '融合消耗 1 次每日额度，失败自动回补。',
+    fusionTitle: '我的套装',
+    fusionResult: '套装结果',
+    moveUp: '上移',
+    moveDown: '下移',
+    remove: '移除',
+    uploadedItem: '上传单品',
+    sourceOutfit: '来源套装',
+  },
+  en: {
+    title: 'Costume workshop',
+    intro: 'Decompose: recognize an outfit and split it into single-item images. Fuse: combine any items into one complete outfit set. Save results to the costume library or apply them to the studio.',
+    decompose: 'Decompose',
+    fuse: 'Fuse outfit',
+    uploadSource: 'Upload outfit image',
+    uploadHint: 'Click to choose, or drag and paste. PNG, JPG or WebP, up to 10 MB.',
+    replace: 'Replace image',
+    orPickLibrary: 'Or pick from the costume library',
+    searchLibrary: 'Search costumes…',
+    mineOnly: 'My assets only',
+    recognize: 'Recognize items',
+    recognizing: 'Recognizing…',
+    recognizeQuota: 'Recognition uses 1 daily credit, refunded on failure.',
+    components: 'Item list',
+    extract: 'Extract items',
+    extractQuota: (n: number) => `Extracts ${n} item${n > 1 ? 's' : ''} serially, 1 credit each, failures refunded; finished items are not re-charged.`,
+    selectAtLeastOne: 'Tick at least one item to extract.',
+    needSource: 'Upload an image or pick an outfit from the library first.',
+    loginRequired: 'Please log in to this site first (in generation settings).',
+    invalid: 'Invalid image: PNG, JPG or WebP only, up to 10 MB.',
+    waiting: 'Waiting',
+    queued: 'Queued…',
+    running: 'Extracting…',
+    retrying: 'Retrying…',
+    done: 'Done',
+    failed: 'Failed',
+    retry: 'Retry',
+    reextract: 'Re-extract',
+    save: 'Save to library',
+    saved: 'Saved',
+    saving: 'Saving…',
+    saveAll: 'Save all',
+    saveAllDone: 'All items saved to the costume library',
+    saveFailed: 'Save failed. Please confirm you are logged in and retry.',
+    apply: 'Apply to studio',
+    applied: 'Applied to the studio',
+    titleLabel: 'Asset title',
+    seconds: 's',
+    fusionPick: 'Pick items from the costume library',
+    fusionUpload: 'Upload item image',
+    fusionList: 'Component list',
+    fusionEmpty: 'No items yet. Pick from the library above or upload item images.',
+    fusionCount: (n: number) => `${n}/${FUSION_MAX} items selected (at least ${FUSION_MIN})`,
+    fusionFull: `At most ${FUSION_MAX} items.`,
+    supplement: 'Extra description (optional, e.g. style or season)',
+    supplementPlaceholder: 'e.g. autumn commute style, unified palette',
+    fuseRun: 'Fuse into outfit',
+    fuseAgain: 'Fuse again',
+    fusing: 'Fusing…',
+    fuseQuota: 'Fusion uses 1 daily credit, refunded on failure.',
+    fusionTitle: 'My outfit set',
+    fusionResult: 'Outfit result',
+    moveUp: 'Move up',
+    moveDown: 'Move down',
+    remove: 'Remove',
+    uploadedItem: 'Uploaded item',
+    sourceOutfit: 'Source outfit',
+  },
+} as const;
+
+export const workshopCopy = copy;
+
+function frontVariant(item: Reference) {
+  return item.variants.find((variant) => variant.angle === 'front') || item.variants[0];
+}
+
+async function resultToFile(source: string, name: string): Promise<File> {
+  const response = await fetch(source, { credentials: 'omit', referrerPolicy: 'no-referrer' });
+  if (!response.ok) throw new ImageGenerationError('invalidResult');
+  const blob = await response.blob();
+  const extension = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }[blob.type];
+  if (!extension) throw new ImageGenerationError('invalidResult');
+  const file = new File([blob], `${name}.${extension}`, { type: blob.type });
+  await validateReferenceFile(file, 'costume');
+  return file;
+}
+
+function LibraryPicker({
+  lang,
+  items,
+  onPick,
+  pickedIds,
+}: {
+  lang: Lang;
+  items: Reference[];
+  onPick: (item: Reference) => void;
+  pickedIds?: Set<string>;
+}) {
+  const t = copy[lang];
+  const [query, setQuery] = useState('');
+  const [mineOnly, setMineOnly] = useState(false);
+  const filtered = useMemo(() => {
+    const kw = query.trim().toLocaleLowerCase();
+    return items
+      .filter((item) => item.kind === 'costume')
+      .filter((item) => !mineOnly || isMineAsset(item))
+      .filter(
+        (item) =>
+          !kw ||
+          [item.title.zh, item.title.en, item.code, item.keywords.zh, item.keywords.en]
+            .join(' ')
+            .toLocaleLowerCase()
+            .includes(kw),
+      )
+      .slice(0, 48);
+  }, [items, query, mineOnly]);
+  return (
+    <div className="workshop-picker">
+      <div className="workshop-picker-tools">
+        <label className="workshop-search">
+          <Search size={15} />
+          <input
+            value={query}
+            placeholder={t.searchLibrary}
+            onChange={(e) => setQuery(e.target.value)}
+            aria-label={t.searchLibrary}
+          />
+        </label>
+        <label className="workshop-mine-toggle">
+          <input type="checkbox" checked={mineOnly} onChange={(e) => setMineOnly(e.target.checked)} />
+          <span>{t.mineOnly}</span>
+        </label>
+      </div>
+      <div className="workshop-picker-grid">
+        {filtered.map((item) => {
+          const variant = frontVariant(item);
+          const picked = pickedIds?.has(item.id);
+          return (
+            <button
+              key={item.id}
+              type="button"
+              className={`workshop-picker-item ${picked ? 'picked' : ''}`}
+              onClick={() => onPick(item)}
+              title={item.title[lang]}
+            >
+              <img src={variant.thumbnail || variant.image} alt={item.title[lang]} loading="lazy" />
+              <span>{item.title[lang]}</span>
+              {picked && <Check size={14} className="workshop-picked-mark" />}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+export function CostumeWorkshopPage({
+  lang,
+  config,
+  items,
+  onApplyFile,
+  onSaved,
+  onLoginRequired,
+  notify,
+}: {
+  lang: Lang;
+  config: ImageConfig;
+  items: Reference[];
+  onApplyFile: (file: File) => void;
+  onSaved: () => void;
+  onLoginRequired: () => void;
+  notify: (message: string) => void;
+}) {
+  const t = copy[lang];
+  const [mode, setMode] = useState<'decompose' | 'fuse'>('decompose');
+  // 拆解状态
+  const [sourceFile, setSourceFile] = useState<File | null>(null);
+  const [sourceRef, setSourceRef] = useState<Reference | null>(null);
+  const [sourceName, setSourceName] = useState('');
+  const [sourcePreview, setSourcePreview] = useState('');
+  const [sourceError, setSourceError] = useState('');
+  const [recognizing, setRecognizing] = useState(false);
+  const [recognizeError, setRecognizeError] = useState('');
+  const [components, setComponents] = useState<CostumeComponent[]>([]);
+  const [resultFiles, setResultFiles] = useState<Record<string, File>>({});
+  const [resultPreviews, setResultPreviews] = useState<Record<string, string>>({});
+  const [saveAllBusy, setSaveAllBusy] = useState(false);
+  // 融合状态
+  const [fusionItems, setFusionItems] = useState<FusionItem[]>([]);
+  const [supplement, setSupplement] = useState('');
+  const [fusionStatus, setFusionStatus] = useState<'idle' | 'running' | 'success' | 'error'>('idle');
+  const [fusionPhase, setFusionPhase] = useState('');
+  const [fusionError, setFusionError] = useState('');
+  const [fusionFile, setFusionFile] = useState<File | null>(null);
+  const [fusionPreview, setFusionPreview] = useState('');
+  const [fusionTitle, setFusionTitle] = useState<string>(t.fusionTitle);
+  const [fusionSavedId, setFusionSavedId] = useState('');
+  const [fusionSaving, setFusionSaving] = useState(false);
+  const [, setTick] = useState(0);
+  const sourceInput = useRef<HTMLInputElement>(null);
+  const fusionInput = useRef<HTMLInputElement>(null);
+  const controllers = useRef<Record<string, AbortController>>({});
+  const runId = useRef(0);
+  const uploadSeq = useRef(0);
+
+  const busy = recognizing || anyComponentRunning(components) || fusionStatus === 'running';
+  useEffect(() => {
+    if (!busy) return;
+    const timer = setInterval(() => setTick((v) => v + 1), 1000);
+    return () => clearInterval(timer);
+  }, [busy]);
+  useEffect(
+    () => () => {
+      runId.current++;
+      Object.values(controllers.current).forEach((c) => c.abort());
+    },
+    [],
+  );
+
+  function errorText(error: unknown): string {
+    if (error instanceof Error && error.message === 'login_required') return t.loginRequired;
+    const code = error instanceof ImageGenerationError ? error.code : 'networkFailed';
+    const summary =
+      generationCopy[lang][code as keyof typeof generationCopy.zh] ||
+      generationCopy[lang].networkFailed;
+    if (error instanceof ImageGenerationError) return formatGenerationError(lang, error, summary);
+    return error instanceof Error && error.message ? error.message : summary;
+  }
+
+  function requireLogin(): boolean {
+    if (getSiteToken()) return true;
+    notify(t.loginRequired);
+    onLoginRequired();
+    return false;
+  }
+
+  function resetDecompose() {
+    runId.current++;
+    Object.values(controllers.current).forEach((c) => c.abort());
+    controllers.current = {};
+    setComponents([]);
+    setResultFiles({});
+    setResultPreviews((old) => {
+      Object.values(old).forEach((url) => URL.revokeObjectURL(url));
+      return {};
+    });
+    setRecognizeError('');
+  }
+
+  async function chooseSourceFile(file: File | undefined) {
+    if (!file) return;
+    try {
+      await validateReferenceFile(file, 'costume');
+    } catch {
+      setSourceError(t.invalid);
+      return;
+    }
+    resetDecompose();
+    setSourceFile(file);
+    setSourceRef(null);
+    setSourceName(file.name.replace(/\.[^.]+$/, ''));
+    setSourcePreview((old) => {
+      if (old.startsWith('blob:')) URL.revokeObjectURL(old);
+      return URL.createObjectURL(file);
+    });
+    setSourceError('');
+  }
+
+  async function pickSourceRef(item: Reference) {
+    resetDecompose();
+    setSourceName(item.title[lang]);
+    setSourceError('');
+    const variant = frontVariant(item);
+    if (isMineAsset(item)) {
+      // 我的素材同源图片：直接取文件走上传通道。
+      try {
+        const file = await resultToFile(variant.original || variant.image, item.id);
+        setSourceFile(file);
+        setSourceRef(null);
+        setSourcePreview(URL.createObjectURL(file));
+      } catch (error) {
+        setSourceError(errorText(error));
+      }
+      return;
+    }
+    setSourceFile(null);
+    setSourceRef(item);
+    setSourcePreview(variant.image || variant.thumbnail);
+  }
+
+  async function recognize() {
+    if (!sourceFile && !sourceRef) {
+      notify(t.needSource);
+      return;
+    }
+    if (!requireLogin() || recognizing) return;
+    setRecognizing(true);
+    setRecognizeError('');
+    const id = runId.current;
+    try {
+      const input = sourceFile
+        ? sourceFile
+        : { imageUrl: frontVariant(sourceRef!).original || frontVariant(sourceRef!).image };
+      const result = await analyzeCostumeComponents(input);
+      if (id !== runId.current) return;
+      setComponents(componentsFromAnalysis(result.components));
+      setResultFiles({});
+      setResultPreviews((old) => {
+        Object.values(old).forEach((url) => URL.revokeObjectURL(url));
+        return {};
+      });
+    } catch (error) {
+      if (id === runId.current) setRecognizeError(errorText(error));
+    } finally {
+      if (id === runId.current) setRecognizing(false);
+    }
+  }
+
+  async function extractOne(component: CostumeComponent, id: number) {
+    controllers.current[component.id]?.abort();
+    const controller = new AbortController();
+    controllers.current[component.id] = controller;
+    setComponents((old) => componentStarted(old, component.id));
+    const onJobStatus = (phase: string, queuePosition?: number) => {
+      if (id === runId.current)
+        setComponents((old) => componentPhase(old, component.id, phase, queuePosition || 0));
+    };
+    try {
+      let file: File;
+      const prompt = componentExtractionPrompt(component);
+      if (sourceFile) {
+        file = await extractUploadedReference(
+          config, sourceFile, 'costume', prompt, controller.signal, fetch, { onJobStatus },
+        );
+      } else if (sourceRef) {
+        const reference: ImageReference = {
+          kind: 'costume',
+          title: sourceRef.title,
+          keywords: sourceRef.keywords,
+          variant: frontVariant(sourceRef),
+        };
+        const source = await generateReferenceImage(
+          { ...config, size: '1024x1536' }, [reference], prompt, controller.signal, fetch,
+          { onJobStatus },
+        );
+        file = await resultToFile(source, `component-${component.id}`);
+      } else {
+        throw Error('missing_source');
+      }
+      if (id !== runId.current) return;
+      setResultFiles((old) => ({ ...old, [component.id]: file }));
+      setResultPreviews((old) => {
+        if (old[component.id]) URL.revokeObjectURL(old[component.id]);
+        return { ...old, [component.id]: URL.createObjectURL(file) };
+      });
+      setComponents((old) => componentSucceeded(old, component.id));
+    } catch (error) {
+      if (id !== runId.current || controller.signal.aborted) return;
+      setComponents((old) => componentFailed(old, component.id, errorText(error)));
+    }
+  }
+
+  async function extractSelected() {
+    const pending = pendingComponents(components);
+    if (!selectedComponentCount(components)) {
+      notify(t.selectAtLeastOne);
+      return;
+    }
+    if (!pending.length || !requireLogin()) return;
+    try {
+      normalizeImageConfig(config);
+    } catch {
+      notify(generationCopy[lang].missingConfig);
+      onLoginRequired();
+      return;
+    }
+    const id = runId.current;
+    // 逐个串行提取（本站闸门亦串行，前端串行避免排队堆积）。
+    for (const component of pending) {
+      if (id !== runId.current) return;
+      await extractOne(component, id);
+    }
+  }
+
+  async function saveComponent(component: CostumeComponent): Promise<boolean> {
+    const file = resultFiles[component.id];
+    if (!file || component.status !== 'success' || component.savedId) return false;
+    if (!requireLogin()) return false;
+    setComponents((old) => componentSaving(old, component.id, true));
+    try {
+      const asset = await saveAssetToLibrary({
+        file,
+        kind: 'costume',
+        title: component.label.trim() || component.type,
+        keywords: [component.type, component.description, sourceName, lang === 'zh' ? '服装拆解' : 'decomposed']
+          .filter(Boolean)
+          .join(' '),
+        tags: [component.type, lang === 'zh' ? '拆解单品' : 'decomposed-item'],
+      });
+      setComponents((old) => componentSaved(old, component.id, asset.id));
+      onSaved();
+      return true;
+    } catch (error) {
+      setComponents((old) => componentSaving(old, component.id, false));
+      notify(errorText(error) === t.loginRequired ? t.loginRequired : t.saveFailed);
+      return false;
+    }
+  }
+
+  async function saveAllComponents() {
+    const pending = unsavedComponents(components);
+    if (!pending.length || saveAllBusy) return;
+    setSaveAllBusy(true);
+    let allOk = true;
+    for (const component of pending) {
+      if (!(await saveComponent(component))) allOk = false;
+    }
+    setSaveAllBusy(false);
+    if (allOk) notify(t.saveAllDone);
+  }
+
+  function addFusionRef(item: Reference) {
+    if (fusionItems.length >= FUSION_MAX && !fusionItems.some((entry) => entry.id === item.id)) {
+      notify(t.fusionFull);
+      return;
+    }
+    setFusionItems((old) =>
+      old.some((entry) => entry.id === item.id)
+        ? fusionRemove(old, item.id)
+        : fusionAdd(old, {
+            id: item.id,
+            title: item.title[lang],
+            thumbnail: frontVariant(item).thumbnail || frontVariant(item).image,
+            reference: item,
+          }),
+    );
+  }
+
+  async function addFusionUpload(file: File | undefined) {
+    if (!file) return;
+    try {
+      await validateReferenceFile(file, 'costume');
+    } catch {
+      notify(t.invalid);
+      return;
+    }
+    if (fusionItems.length >= FUSION_MAX) {
+      notify(t.fusionFull);
+      return;
+    }
+    const seq = ++uploadSeq.current;
+    setFusionItems((old) =>
+      fusionAdd(old, {
+        id: `upload-${seq}`,
+        title: `${t.uploadedItem} ${seq}`,
+        thumbnail: URL.createObjectURL(file),
+        file,
+      }),
+    );
+  }
+
+  async function runFusion() {
+    if (!fusionReady(fusionItems) || fusionStatus === 'running' || !requireLogin()) return;
+    try {
+      normalizeImageConfig(config);
+    } catch {
+      notify(generationCopy[lang].missingConfig);
+      onLoginRequired();
+      return;
+    }
+    const controller = new AbortController();
+    controllers.current.fusion?.abort();
+    controllers.current.fusion = controller;
+    const id = runId.current;
+    setFusionStatus('running');
+    setFusionPhase('');
+    setFusionError('');
+    setFusionSavedId('');
+    try {
+      const references: ImageReference[] = fusionItems.map((item) =>
+        item.file
+          ? {
+              kind: 'costume' as const,
+              file: item.file,
+              title: { zh: item.title, en: item.title },
+              keywords: { zh: '', en: '' },
+              variant: {
+                id: item.id, angle: 'front',
+                label: { zh: '服饰', en: 'Outfit' },
+                thumbnail: '', image: '', original: '',
+              },
+            }
+          : {
+              kind: 'costume' as const,
+              title: item.reference!.title,
+              keywords: item.reference!.keywords,
+              variant: frontVariant(item.reference!),
+            },
+      );
+      const source = await generateReferenceImage(
+        { ...config, size: '1024x1536' },
+        references,
+        fusionPrompt(fusionItems, supplement, lang),
+        controller.signal,
+        fetch,
+        { onJobStatus: (phase) => { if (id === runId.current) setFusionPhase(phase); } },
+      );
+      const file = await resultToFile(source, 'outfit-set');
+      if (id !== runId.current) return;
+      setFusionFile(file);
+      setFusionPreview((old) => {
+        if (old.startsWith('blob:')) URL.revokeObjectURL(old);
+        return URL.createObjectURL(file);
+      });
+      setFusionStatus('success');
+    } catch (error) {
+      if (id !== runId.current || controller.signal.aborted) return;
+      setFusionStatus('error');
+      setFusionError(errorText(error));
+    }
+  }
+
+  async function saveFusion() {
+    if (!fusionFile || fusionSavedId || fusionSaving || !requireLogin()) return;
+    setFusionSaving(true);
+    try {
+      const asset = await saveAssetToLibrary({
+        file: fusionFile,
+        kind: 'costume',
+        title: fusionTitle.trim() || t.fusionTitle,
+        keywords: [...fusionItems.map((item) => item.title), lang === 'zh' ? '套装 服装融合' : 'outfit set fused'].join(' '),
+        tags: [lang === 'zh' ? '套装' : 'outfit-set', lang === 'zh' ? '服装融合' : 'fused'],
+      });
+      setFusionSavedId(asset.id);
+      onSaved();
+    } catch (error) {
+      notify(errorText(error) === t.loginRequired ? t.loginRequired : t.saveFailed);
+    } finally {
+      setFusionSaving(false);
+    }
+  }
+
+  const pendingCount = pendingComponents(components).length;
+  const unsaved = unsavedComponents(components);
+
+  return (
+    <section className="analyze-page workshop-page" aria-label={t.title}>
+      <div className="analyze-head">
+        <span className="section-kicker">COSTUME WORKSHOP</span>
+        <h2>{t.title}</h2>
+        <p>{t.intro}</p>
+      </div>
+      <div className="workshop-mode-tabs" role="tablist" aria-label={t.title}>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === 'decompose'}
+          className={mode === 'decompose' ? 'active' : ''}
+          onClick={() => setMode('decompose')}
+        >
+          <Scissors size={16} /> {t.decompose}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === 'fuse'}
+          className={mode === 'fuse' ? 'active' : ''}
+          onClick={() => setMode('fuse')}
+        >
+          <Layers size={16} /> {t.fuse}
+        </button>
+      </div>
+
+      {mode === 'decompose' && (
+        <div
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => { e.preventDefault(); void chooseSourceFile(e.dataTransfer.files?.[0]); }}
+          onPaste={(e) => { const f = [...e.clipboardData.files][0]; if (f) void chooseSourceFile(f); }}
+        >
+          <div className="analyze-upload-row">
+            <button type="button" className="analyze-upload" onClick={() => sourceInput.current?.click()} aria-label={t.uploadSource}>
+              {sourcePreview ? (
+                <>
+                  <img src={sourcePreview} alt={sourceName || t.uploadSource} />
+                  <span className="analyze-replace"><ImagePlus size={14} /> {t.replace}</span>
+                </>
+              ) : (
+                <span className="analyze-upload-empty">
+                  <Shirt size={36} strokeWidth={1.3} />
+                  <strong>{t.uploadSource}</strong>
+                  <small>{t.uploadHint}</small>
+                </span>
+              )}
+            </button>
+            <input
+              ref={sourceInput}
+              hidden
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              onChange={(e) => { void chooseSourceFile(e.target.files?.[0]); e.target.value = ''; }}
+            />
+            <div className="analyze-actions">
+              {sourceName && <p className="workshop-source-name">{t.sourceOutfit}：{sourceName}</p>}
+              <button
+                type="button"
+                className="primary-button"
+                disabled={(!sourceFile && !sourceRef) || recognizing || anyComponentRunning(components)}
+                onClick={() => void recognize()}
+              >
+                {recognizing ? <LoaderCircle size={16} className="spinner" /> : <Puzzle size={16} />}
+                {recognizing ? t.recognizing : t.recognize}
+              </button>
+              <p className="analyze-quota">{t.recognizeQuota}</p>
+              {sourceError && <p className="studio-inline-error" role="alert">{sourceError}</p>}
+              {recognizeError && <p className="studio-inline-error analyze-error" role="alert">{recognizeError}</p>}
+            </div>
+          </div>
+          <h3 className="workshop-subtitle">{t.orPickLibrary}</h3>
+          <LibraryPicker lang={lang} items={items} onPick={(item) => void pickSourceRef(item)} />
+
+          {components.length > 0 && (
+            <>
+              <div className="workshop-components-head">
+                <h3 className="workshop-subtitle">{t.components}（{selectedComponentCount(components)}/{components.length}）</h3>
+                <div className="workshop-components-actions">
+                  <button
+                    type="button"
+                    className="primary-button"
+                    disabled={!pendingCount || anyComponentRunning(components)}
+                    onClick={() => void extractSelected()}
+                  >
+                    {anyComponentRunning(components)
+                      ? <LoaderCircle size={15} className="spinner" />
+                      : <Scissors size={15} />}
+                    {t.extract}{pendingCount ? ` (${pendingCount})` : ''}
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    disabled={!unsaved.length || saveAllBusy}
+                    onClick={() => void saveAllComponents()}
+                  >
+                    {saveAllBusy ? <LoaderCircle size={15} className="spinner" /> : <Bookmark size={15} />}
+                    {t.saveAll}{unsaved.length ? ` (${unsaved.length})` : ''}
+                  </button>
+                </div>
+                <p className="analyze-quota">{t.extractQuota(pendingCount)}</p>
+              </div>
+              <div className="analyze-grid workshop-grid">
+                {components.map((component) => (
+                  <article className="analyze-card" key={component.id} aria-label={component.label}>
+                    <header>
+                      <label className="workshop-component-check">
+                        <input
+                          type="checkbox"
+                          checked={component.selected}
+                          disabled={component.status === 'running'}
+                          onChange={() => setComponents((old) => componentToggled(old, component.id))}
+                        />
+                        <span className="workshop-component-type">{component.type}</span>
+                      </label>
+                      <span className={`analyze-status analyze-status-${component.status}`}>
+                        {component.status === 'running'
+                          ? `${component.phase === 'queued' ? t.queued : component.phase === 'retrying' ? t.retrying : t.running}`
+                          : component.status === 'success'
+                            ? t.done
+                            : component.status === 'error'
+                              ? t.failed
+                              : t.waiting}
+                      </span>
+                      <button
+                        type="button"
+                        className="workshop-icon-button"
+                        aria-label={t.remove}
+                        disabled={component.status === 'running'}
+                        onClick={() => setComponents((old) => componentRemoved(old, component.id))}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </header>
+                    <div className="analyze-preview" aria-busy={component.status === 'running'}>
+                      {resultPreviews[component.id] ? (
+                        <img src={resultPreviews[component.id]} alt={component.label} />
+                      ) : (
+                        <span className="analyze-preview-empty">
+                          {component.status === 'running'
+                            ? <LoaderCircle size={28} className="spinner" />
+                            : <Shirt size={28} strokeWidth={1.3} />}
+                          <small>{component.description || component.label}</small>
+                        </span>
+                      )}
+                    </div>
+                    {component.status === 'error' && (
+                      <p className="studio-inline-error analyze-error" role="alert">{component.error}</p>
+                    )}
+                    <label className="analyze-title-field">
+                      <span>{t.titleLabel}</span>
+                      <input
+                        value={component.label}
+                        disabled={!!component.savedId}
+                        onChange={(e) => setComponents((old) => componentRenamed(old, component.id, e.target.value))}
+                      />
+                    </label>
+                    <div className="analyze-card-actions">
+                      {(component.status === 'error' || component.status === 'success') && (
+                        <button
+                          type="button"
+                          className="secondary-button"
+                          disabled={anyComponentRunning(components)}
+                          onClick={() => void extractOne(component, runId.current)}
+                        >
+                          <RotateCcw size={14} /> {component.status === 'error' ? t.retry : t.reextract}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        disabled={component.status !== 'success' || !!component.savedId || component.saving}
+                        onClick={() => void saveComponent(component)}
+                      >
+                        {component.saving
+                          ? <LoaderCircle size={14} className="spinner" />
+                          : component.savedId ? <Check size={14} /> : <Bookmark size={14} />}
+                        {component.savedId ? t.saved : component.saving ? t.saving : t.save}
+                      </button>
+                      <button
+                        type="button"
+                        className="primary-button"
+                        disabled={component.status !== 'success' || !resultFiles[component.id]}
+                        onClick={() => { onApplyFile(resultFiles[component.id]); notify(t.applied); }}
+                      >
+                        {t.apply}
+                      </button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {mode === 'fuse' && (
+        <div>
+          <h3 className="workshop-subtitle">{t.fusionPick}</h3>
+          <LibraryPicker
+            lang={lang}
+            items={items}
+            onPick={addFusionRef}
+            pickedIds={new Set(fusionItems.map((item) => item.id))}
+          />
+          <div className="workshop-fusion-tools">
+            <button type="button" className="secondary-button" onClick={() => fusionInput.current?.click()}>
+              <ImagePlus size={15} /> {t.fusionUpload}
+            </button>
+            <input
+              ref={fusionInput}
+              hidden
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              onChange={(e) => { void addFusionUpload(e.target.files?.[0]); e.target.value = ''; }}
+            />
+            <span className="analyze-quota">{t.fusionCount(fusionItems.length)}</span>
+          </div>
+          <h3 className="workshop-subtitle">{t.fusionList}</h3>
+          {fusionItems.length === 0 ? (
+            <p className="analyze-quota">{t.fusionEmpty}</p>
+          ) : (
+            <ol className="workshop-fusion-list">
+              {fusionItems.map((item, index) => (
+                <li key={item.id}>
+                  <img src={item.thumbnail} alt={item.title} />
+                  <span className="workshop-fusion-title">{index + 1}. {item.title}</span>
+                  <button type="button" className="workshop-icon-button" aria-label={t.moveUp} disabled={index === 0} onClick={() => setFusionItems((old) => fusionMove(old, item.id, -1))}>
+                    <ArrowUp size={14} />
+                  </button>
+                  <button type="button" className="workshop-icon-button" aria-label={t.moveDown} disabled={index === fusionItems.length - 1} onClick={() => setFusionItems((old) => fusionMove(old, item.id, 1))}>
+                    <ArrowDown size={14} />
+                  </button>
+                  <button type="button" className="workshop-icon-button" aria-label={t.remove} onClick={() => setFusionItems((old) => fusionRemove(old, item.id))}>
+                    <X size={14} />
+                  </button>
+                </li>
+              ))}
+            </ol>
+          )}
+          <label className="analyze-title-field workshop-supplement">
+            <span>{t.supplement}</span>
+            <input
+              value={supplement}
+              placeholder={t.supplementPlaceholder}
+              onChange={(e) => setSupplement(e.target.value)}
+            />
+          </label>
+          <div className="workshop-fusion-run">
+            <button
+              type="button"
+              className="primary-button"
+              disabled={!fusionReady(fusionItems) || fusionStatus === 'running'}
+              onClick={() => void runFusion()}
+            >
+              {fusionStatus === 'running' ? <LoaderCircle size={16} className="spinner" /> : <Sparkles size={16} />}
+              {fusionStatus === 'running'
+                ? `${fusionPhase === 'queued' ? t.queued : t.fusing}`
+                : fusionStatus === 'success' || fusionStatus === 'error' ? t.fuseAgain : t.fuseRun}
+            </button>
+            <p className="analyze-quota">{t.fuseQuota}</p>
+          </div>
+          {fusionStatus === 'error' && (
+            <p className="studio-inline-error analyze-error" role="alert">{fusionError}</p>
+          )}
+          {(fusionPreview || fusionStatus === 'running') && (
+            <article className="analyze-card workshop-fusion-result" aria-label={t.fusionResult}>
+              <header>
+                <Layers size={18} />
+                <strong>{t.fusionResult}</strong>
+                <span className={`analyze-status analyze-status-${fusionStatus}`}>
+                  {fusionStatus === 'running' ? t.fusing : fusionStatus === 'success' ? t.done : t.failed}
+                </span>
+              </header>
+              <div className="analyze-preview" aria-busy={fusionStatus === 'running'}>
+                {fusionPreview
+                  ? <img src={fusionPreview} alt={fusionTitle} />
+                  : <span className="analyze-preview-empty"><LoaderCircle size={28} className="spinner" /></span>}
+              </div>
+              <label className="analyze-title-field">
+                <span>{t.titleLabel}</span>
+                <input value={fusionTitle} disabled={!!fusionSavedId} onChange={(e) => setFusionTitle(e.target.value)} />
+              </label>
+              <div className="analyze-card-actions">
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={fusionStatus !== 'success' || !!fusionSavedId || fusionSaving}
+                  onClick={() => void saveFusion()}
+                >
+                  {fusionSaving
+                    ? <LoaderCircle size={14} className="spinner" />
+                    : fusionSavedId ? <Check size={14} /> : <Bookmark size={14} />}
+                  {fusionSavedId ? t.saved : fusionSaving ? t.saving : t.save}
+                </button>
+                <button
+                  type="button"
+                  className="primary-button"
+                  disabled={fusionStatus !== 'success' || !fusionFile}
+                  onClick={() => { if (fusionFile) { onApplyFile(fusionFile); notify(t.applied); } }}
+                >
+                  {t.apply}
+                </button>
+              </div>
+            </article>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
