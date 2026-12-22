@@ -44,17 +44,21 @@ test('character sheet prompts: four views, upgrade description, text-only', () =
   const sheet = workshops.characterSheetPrompt('');
   assert.match(sheet, /正面全身、侧面全身、背面全身、面部特写/);
   assert.match(sheet, /四个视角必须是同一个人/);
-  // 塑形服方案：凸显曲线、全覆盖、避触发词
-  assert.match(sheet, /贴身哑光中性灰连体运动塑形服/);
-  assert.match(sheet, /form-fitting matte neutral-gray athletic bodysuit, full coverage, modest athletic wear/);
+  // 默认运动套装（实测对比后选定）：凸显曲线、全覆盖、避触发词
+  assert.equal(workshops.DEFAULT_SHEET_OUTFIT, 'sport');
+  assert.match(sheet, /合身短袖运动上衣/);
+  assert.match(sheet, /完整覆盖腰腹不露腰/);
+  const bodysuit = workshops.characterSheetPrompt('', '', 'bodysuit');
+  assert.match(bodysuit, /贴身哑光中性灰连体运动塑形服/);
+  assert.match(bodysuit, /form-fitting matte neutral-gray athletic bodysuit, full coverage, modest athletic wear/);
   assert.match(sheet, /胸腰臀曲线/);
-  assert.match(sheet, /不露皮肤细节/);
+  assert.match(bodysuit, /不露皮肤细节/);
   assert.doesNotMatch(sheet, /nude|naked|underwear|lingerie/i);
   const upgrade = workshops.characterSheetPrompt('换成黑色长直发');
   assert.match(upgrade, /升级要求/);
   assert.match(upgrade, /黑色长直发/);
   assert.match(upgrade, /全部四个视角/);
-  assert.match(upgrade, /明确指定了服装.*按指定服装替换灰色塑形服/);
+  assert.match(upgrade, /明确指定了服装.*按指定服装替换上述标准图服装样式/);
   // 身材/身份锁定：禁止纤细化归一，档案注入
   assert.match(sheet, /身份与身材锁定/);
   assert.match(sheet, /禁止纤细化、禁止美化归一/);
@@ -66,10 +70,27 @@ test('character sheet prompts: four views, upgrade description, text-only', () =
   const textOnly = workshops.characterSheetFromTextPrompt('齐肩短发圆脸女性');
   assert.match(textOnly, /人物描述：齐肩短发圆脸女性/);
   assert.match(textOnly, /标准角色参考图/);
-  assert.match(textOnly, /连体运动塑形服/);
-  assert.match(textOnly, /明确指定了服装.*按指定服装替换灰色塑形服/);
+  assert.match(textOnly, /高腰紧身瑜伽长裤/);
+  assert.match(textOnly, /明确指定了服装.*按指定服装替换上述标准图服装样式/);
   assert.match(textOnly, /身材比例严格按人物描述呈现/);
   assert.match(textOnly, /不要默认纤细模特身材/);
+  // 服装样式可选择：四种样式各进提示词，保真约束不随样式丢失
+  const tshirt = workshops.characterSheetPrompt('', '档案', 'tshirt-jeans');
+  assert.match(tshirt, /贴身纯色短袖T恤/);
+  assert.match(tshirt, /高腰紧身牛仔长裤/);
+  assert.match(tshirt, /禁止纤细化、禁止美化归一/);
+  assert.doesNotMatch(tshirt, /连体运动塑形服/);
+  const sport = workshops.characterSheetPrompt('', '档案', 'sport');
+  assert.match(sport, /合身短袖运动上衣/);
+  assert.match(sport, /高腰紧身瑜伽长裤/);
+  assert.match(sport, /不压平不收细/);
+  const original = workshops.characterSheetPrompt('', '档案', 'original');
+  assert.match(original, /保留参考图中的原服装/);
+  assert.match(original, /不发明新装饰、不改色、不换款/);
+  for (const p of [tshirt, sport, original]) assert.doesNotMatch(p, /nude|naked|underwear|lingerie/i);
+  // 纯文字 original 退化为日常合身服装；默认样式在列
+  assert.match(workshops.characterSheetFromTextPrompt('圆脸女性', 'original'), /贴身纯色短袖T恤/);
+  assert.ok(workshops.SHEET_OUTFIT_STYLES.includes(workshops.DEFAULT_SHEET_OUTFIT));
 });
 
 test('standard character detection and declaration injection into studio prompt', () => {
@@ -93,11 +114,11 @@ test('standard character detection and declaration injection into studio prompt'
   assert.match(zh, /标准角色图：同一人物/);
   assert.match(zh, /不要把多个角度当成多个人/);
   assert.match(zh, /只生成一个人物、一个视角/);
-  assert.match(zh, /灰色塑形服只是体型参考/);
-  assert.match(zh, /不要把灰色塑形服画进成图/);
+  assert.match(zh, /标准图中人物穿的服装只是体型参考/);
+  assert.match(zh, /不要把标准图里的服装画进成图/);
   const en = generation.referencePrompt([sheetRef], 'en');
   assert.match(en, /standard character sheet/);
-  assert.match(en, /gray bodysuit in the sheet is only a body-shape reference/);
+  assert.match(en, /outfit worn in the sheet is only a body-shape reference/);
   assert.match(en, /must not appear in the result/);
   assert.doesNotMatch(generation.referencePrompt([plainRef], 'zh'), /标准角色图：同一人物/);
 });

@@ -29,10 +29,13 @@ import { generationCopy } from './generation-copy';
 import {
   characterSheetFromTextPrompt,
   characterSheetPrompt,
+  DEFAULT_SHEET_OUTFIT,
   poseParsePrompt,
   poseTweakPrompt,
+  SHEET_OUTFIT_STYLES,
   STANDARD_CHARACTER_TAG,
 } from './workshops';
+import type { SheetOutfitStyle } from './workshops';
 import type { Kind, Lang, Reference } from './types';
 
 export const workshopsCopy = {
@@ -96,6 +99,12 @@ export const workshopsCopy = {
     charReanalyze: '重新分析',
     charAnalyzing: '分析面部与身材中…',
     charProfileReady: '档案已生成，可编辑修改；确认后点「生成标准角色图」。',
+    charOutfit: '标准图服装样式',
+    charOutfitHint: '文字描述里明确指定服装时以描述为准。',
+    charOutfitBodysuit: '灰塑形服',
+    charOutfitTshirt: 'T恤+牛仔裤',
+    charOutfitSport: '运动套装',
+    charOutfitOriginal: '保留原服装',
     charResult: '标准角色图',
     charDefaultTitle: '标准角色',
     needCharInput: '先上传/选择人物图，或填写文字描述。',
@@ -160,6 +169,12 @@ export const workshopsCopy = {
     charReanalyze: 'Re-analyze',
     charAnalyzing: 'Analyzing face & body…',
     charProfileReady: 'Profile ready — edit if needed, then generate the sheet.',
+    charOutfit: 'Sheet outfit style',
+    charOutfitHint: 'An outfit specified in the text description takes priority.',
+    charOutfitBodysuit: 'Gray bodysuit',
+    charOutfitTshirt: 'T-shirt + jeans',
+    charOutfitSport: 'Sport set',
+    charOutfitOriginal: 'Keep original outfit',
     charResult: 'Standard character sheet',
     charDefaultTitle: 'Standard character',
     needCharInput: 'Upload/pick a character image, or enter a text description.',
@@ -619,6 +634,7 @@ export function CharacterWorkshopPage(props: PageProps) {
   const [source, setSource] = useState<SourceState>(emptySource);
   const [sourceError, setSourceError] = useState('');
   const [description, setDescription] = useState('');
+  const [outfit, setOutfit] = useState<SheetOutfitStyle>(DEFAULT_SHEET_OUTFIT);
   const [profile, setProfile] = useState('');
   const [analyzing, setAnalyzing] = useState(false);
   const [notice, setNotice] = useState('');
@@ -701,7 +717,7 @@ export function CharacterWorkshopPage(props: PageProps) {
     setPhase(t.running);
     setError('');
     try {
-      const prompt = hasImage ? characterSheetPrompt(description, profile) : characterSheetFromTextPrompt(description);
+      const prompt = hasImage ? characterSheetPrompt(description, profile, outfit) : characterSheetFromTextPrompt(description, outfit);
       const file = await runWorkshopGeneration(config, source, 'character', prompt, '1536x1024', ctrl.signal,
         (p) => setPhase(p === 'queued' ? t.queued : p === 'retrying' ? t.retrying : t.running));
       if (ctrl.signal.aborted) return;
@@ -786,6 +802,26 @@ export function CharacterWorkshopPage(props: PageProps) {
                 </button>
               </>
             )}
+            <div>
+              <p className="analyze-quota">{t.charOutfit}</p>
+              <div className="workshop-scope-chips" role="group" aria-label={t.charOutfit}>
+                {SHEET_OUTFIT_STYLES.map((style) => (
+                  <button
+                    key={style}
+                    type="button"
+                    className={outfit === style ? 'active' : ''}
+                    disabled={busy || analyzing || (style === 'original' && !hasImage)}
+                    onClick={() => setOutfit(style)}
+                  >
+                    {style === 'bodysuit' ? t.charOutfitBodysuit
+                      : style === 'tshirt-jeans' ? t.charOutfitTshirt
+                      : style === 'sport' ? t.charOutfitSport
+                      : t.charOutfitOriginal}
+                  </button>
+                ))}
+              </div>
+              <p className="analyze-quota">{t.charOutfitHint}</p>
+            </div>
             <button type="button" className="primary-button" disabled={busy || analyzing || (!hasImage && !description.trim())} onClick={() => void run()}>
               {busy ? <LoaderCircle size={16} className="spinner" /> : <ScanFace size={16} />}
               {busy ? phase || t.running : hasImage ? t.charRunWithImage : t.charRunTextOnly}
