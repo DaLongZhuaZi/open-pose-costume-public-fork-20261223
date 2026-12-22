@@ -1677,7 +1677,7 @@ dialog::backdrop {
   margin-bottom: 17px;
 }
 .about-modal {
-  width: 690px;
+  width: min(690px, calc(100vw - 24px));
 }
 .about-modal p {
   font-size: 12px;
@@ -5063,11 +5063,16 @@ dialog::backdrop {
 }
 .costume-extraction-footer {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 10px;
   border-top: 1px solid var(--line);
   padding-top: 18px;
   margin-top: 18px;
+}
+.costume-extraction-footer > button {
+  min-width: 0;
+  max-width: 100%;
 }
 .costume-extraction-modal .studio-inline-error {
   margin-top: 16px;
@@ -5089,6 +5094,20 @@ dialog::backdrop {
   }
   .costume-extraction-trigger {
     justify-self: center;
+  }
+  .costume-extraction-footer {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .costume-extraction-footer > button {
+    width: 100%;
+    padding: 10px 8px;
+    white-space: normal;
+    line-height: 1.4;
+  }
+  .costume-extraction-footer > .primary-button {
+    grid-column: 1 / -1;
   }
 }
 
@@ -5458,6 +5477,7 @@ dialog::backdrop {
 .studio-history-placeholder { display: grid; place-items: center; min-height: 120px; opacity: .7; }
 .studio-history-error { color: #c0392b; white-space: normal; }
 
-.asset-save-field { display: grid; gap: 6px; margin: 12px 0; font-size: 13px; }
-.asset-save-field input { padding: 9px 11px; border: 1px solid var(--border, #ddd); border-radius: 8px; background: transparent; color: inherit; font: inherit; }
+.asset-save-field { display: grid; gap: 6px; margin: 12px 0; font-size: 13px; min-width: 0; }
+.asset-save-field input { width: 100%; min-width: 0; padding: 9px 11px; border: 1px solid var(--border, #ddd); border-radius: 8px; background: transparent; color: inherit; font: inherit; }
+.studio-save-asset-button { min-width: 0; max-width: 100%; }
 .studio-save-asset-button:disabled { opacity: .65; }
