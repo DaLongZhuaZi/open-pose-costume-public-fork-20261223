@@ -31,10 +31,12 @@ import {
   imageServiceForConfig,
   imageSizesForConfig,
   isStandardCharacterReference,
+  loadDimensionMode,
   referencePrompt,
+  saveDimensionMode,
 } from './generation';
 import { standardCharacterDeclaration } from './workshops';
-import type { GenerationJob, ImageConfig, ImageReference } from './generation';
+import type { DimensionMode, GenerationJob, ImageConfig, ImageReference } from './generation';
 import {
   deleteGenerationRecord,
   listGenerationHistory,
@@ -63,8 +65,7 @@ import type { Kind, Lang, Reference } from './types';
 
 const kinds: Kind[] = ['pose', 'costume', 'character'];
 const referenceIcons = { pose: PersonStanding, costume: Shirt, character: UserRound };
-const styleKeys = ['follow', 'photo', 'studio', 'anime'] as const;
-type Style = (typeof styleKeys)[number];
+const dimensionKeys: DimensionMode[] = ['real', 'anime'];
 const referenceFingerprint = (references: ImageReference[]) =>
   references.map((ref) => `${ref.kind}:${ref.variant.original}`).join('|');
 
@@ -471,7 +472,7 @@ export function GenerationStudio({
   const t = studioCopy[lang],
     g = generationCopy[lang];
   const [picker, setPicker] = useState<Kind | null>(null);
-  const [style, setStyle] = useState<Style>('follow');
+  const [dimension, setDimension] = useState<DimensionMode>(() => loadDimensionMode());
   const [extra, setExtra] = useState('');
   const [standardSheet, setStandardSheet] = useState(false);
   useEffect(() => {
@@ -520,7 +521,7 @@ export function GenerationStudio({
       ? `\n${standardCharacterDeclaration(lang)}`
       : '';
   const autoPrompt = references.length
-    ? `${referencePrompt(references, lang)}${sheetDeclaration}${style !== 'follow' ? `\n${t.style}: ${t[style]}.` : ''}${extra.trim() ? `\n${extra.trim()}` : ''}`
+    ? `${referencePrompt(references, lang, dimension)}${sheetDeclaration}${extra.trim() ? `\n${extra.trim()}` : ''}`
     : '';
   const fingerprint = referenceFingerprint(references);
   const customActive = customPrompt?.references === fingerprint;
@@ -658,7 +659,6 @@ export function GenerationStudio({
     const source = URL.createObjectURL(record.image);
     restoredUrls.current.push(source);
     setCustomPrompt({ text: record.prompt, references: referenceFingerprint(restoredRefs) });
-    setStyle('follow');
     setExtra('');
     setSize(record.size);
     setQuality(record.quality);
@@ -676,8 +676,7 @@ export function GenerationStudio({
       const source = URL.createObjectURL(blob);
       restoredUrls.current.push(source);
       setCustomPrompt({ text: record.prompt, references: referenceFingerprint(restoredRefs) });
-      setStyle('follow');
-      setExtra('');
+        setExtra('');
       setSize(record.size);
       setQuality(record.quality as ImageConfig['quality']);
       onRestore(
@@ -945,23 +944,24 @@ export function GenerationStudio({
           <div className="studio-controls-divider" />
           <div className="studio-section-heading">
             <h2>{t.style}</h2>
-            <span>{t.optional}</span>
           </div>
-          <div className="studio-styles">
-            {styleKeys.map((key) => (
+          <div className="studio-styles studio-dimension" role="group" aria-label={t.style}>
+            {dimensionKeys.map((key) => (
               <button
                 key={key}
-                aria-pressed={style === key}
+                aria-pressed={dimension === key}
                 disabled={loading}
                 onClick={() => {
-                  setStyle(key);
+                  setDimension(key);
+                  saveDimensionMode(key);
                   setCustomPrompt(null);
                 }}
               >
-                {t[key]}
+                {key === 'real' ? t.dimensionReal : t.dimensionAnime}
               </button>
             ))}
           </div>
+          <p className="analyze-quota">{t.dimensionHint}</p>
           <label className="studio-field-label" htmlFor="studio-extra">
             {t.extra}
             <small>{t.optional}</small>

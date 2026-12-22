@@ -22,6 +22,7 @@ import {
   formatGenerationError,
   generateReferenceImage,
   getAuthToken,
+  loadDimensionMode,
   ImageGenerationError,
   normalizeImageConfig,
   validateReferenceFile,
@@ -688,7 +689,7 @@ export function CostumeWorkshopPage({
       const source = await generateReferenceImage(
         { ...config, size: '1024x1536' },
         references,
-        fusionPrompt(fusionItems, supplement, lang, fusionMode),
+        fusionPrompt(fusionItems, supplement, lang, fusionMode, loadDimensionMode()),
         controller.signal,
         fetch,
         { onJobStatus: (phase) => { if (id === runId.current) setFusionPhase(phase); } },

@@ -22,20 +22,28 @@ Preserve the original pose as faithfully as possible: the same single viewpoint 
 Remove the person's face, hair, skin, identity, clothing, shoes, accessories, props and the original background. The mannequin is unclothed but featureless and non-sexualized, like an artist's pose-reference doll: no facial features, no hair, no garment details, no text, labels or borders.
 Do not beautify, straighten, mirror or otherwise change the pose, and do not add extra figures, extra limbs, inset views or other angles. The mannequin's own body proportions are generic and carry no body-shape information; only the pose matters.`;
 
+// 画风强制二选一（与前端 dimensionPrompt 等价，中文）：优先级最高，优先于参考图画风。
+export function dimensionPrompt(mode = 'real') {
+  return mode === 'anime'
+    ? '【画风强制·最高优先级】成图必须是二次元日系动画插画：动漫线条、赛璐璐平涂与动画式阴影、动画人物比例与五官。严禁真人照片、写实皮肤、摄影质感、3D 渲染、CG、真人 cosplay 照。参考图只取身份特征/姿势/服装，不带入其画风；参考图若是真人照片，也必须转换成二次元动画形象，保留其发型发色、五官特征、身材比例与服装款式。补充描述与此冲突时以此为准。'
+    : '【画风强制·最高优先级】成图必须是三次元真人摄影写实：真实的人、真实皮肤质感与毛孔、真实发丝、真实光影与景深，像相机拍的照片。严禁动漫、二次元、插画、漫画、赛璐璐、3D 渲染、CG、游戏建模感。参考图只取身份特征/姿势/服装，不带入其画风；参考图若是二次元，也必须转换成真人写实，保留其发型发色、五官特征、身材比例与服装款式。补充描述与此冲突时以此为准。';
+}
+
 // 与前端 referencePrompt 等价的组合提示词（中文）。
-export function composePrompt(refs, extra = '') {
+export function composePrompt(refs, extra = '', dimension = 'real') {
   const roles = {
     pose: '仅采用此图当前展示的动作与单一观察角度。保持头部朝向、肩胯方向、肘腕位置、手势、腿部弯曲及遮挡关系，不擅自把双手移到身后。取景范围跟随此图。此图人偶/模特的身材比例不决定成图人物身材，身材以人物参考或用户描述为准。',
     costume: '仅提取可见服饰、鞋履及配饰的款式、颜色、材质、版型松紧与穿戴方式，穿到同一个人物身上；不增删单品、不改款、不改色、不把宽松改修身或把修身改宽松；不复制陈列布局、空白间距或隐形人台外观，也不迁移服装模特的身材。',
-    character: '保留此人物的身份、五官、脸型、发型发色、妆容、肤色、身材比例与丰满/纤细程度、画风，原样呈现，禁止纤细化、美化归一或改变胸腰臀比例；不复制人物参考的动作、服饰或头像裁切，不额外生成头像或其他视角。',
+    character: '保留此人物的身份、五官、脸型、发型发色、妆容、肤色、身材比例与丰满/纤细程度，原样呈现（画风不跟随参考图，严格按画风强制要求），禁止纤细化、美化归一或改变胸腰臀比例；不复制人物参考的动作、服饰或头像裁切，不额外生成头像或其他视角。',
   };
   const names = { pose: '姿势', costume: '服装', character: '人物' };
   const details = refs.map((ref, i) => `参考图 ${i + 1}（${names[ref.kind]}）：${roles[ref.kind]}`).join('\n');
   const output = '最终输出只有一张连续画面、一个人物、一个选定视角。禁止多面板、分栏、分镜、角色设定页、局部特写插图、其他角度附图或重复人物。所有参考信息融合到这一个人物中。';
   const head = refs.some((r) => r.kind === 'character')
-    ? '结合所附参考图创作一幅完整的人物图。人物参考决定身份与画风：保留其五官、脸型、发型发色、肤色与体型比例；姿势参考只决定动作、重心与观察角度，不迁移人偶线条和关节；服装参考只决定穿搭、颜色、版型与材质，不迁移服装模特的脸和站姿。让服装随动作自然形变，人物完整着装；背景、光线与画风以用户补充描述为准，未指定时用简洁中性背景且不改变人物参考的画风，不添加文字或水印，不制作拼贴或对照图。未被参考图或用户描述指定的特征不要发明或归一化。'
-    : '结合所附参考图创作一幅完整的人物图。遵循姿势参考的动作与重心，保留服装参考的穿搭、版型与材质细节；人物面部、身材与画风以用户补充描述为准，未指定时采用自然匀称的比例与跟随参考图的画风，不要默认纤细模特身材、不要美化归一、不要擅自改成插画或写真风格。人物完整着装；背景以用户描述为准，未指定时简洁中性。不添加文字或水印，未指定的特征不要发明。';
-  return `${head}\n${details}\n${output}${extra.trim() ? `\n${extra.trim()}` : ''}`;
+    ? '结合所附参考图创作一幅完整的人物图。人物参考决定身份：保留其五官、脸型、发型发色、肤色与体型比例；姿势参考只决定动作、重心与观察角度，不迁移人偶线条和关节；服装参考只决定穿搭、颜色、版型与材质，不迁移服装模特的脸和站姿。让服装随动作自然形变，人物完整着装；背景与光线以用户补充描述为准，未指定时用简洁中性背景，不添加文字或水印，不制作拼贴或对照图。未被参考图或用户描述指定的特征不要发明或归一化。'
+    : '结合所附参考图创作一幅完整的人物图。遵循姿势参考的动作与重心，保留服装参考的穿搭、版型与材质细节；人物面部与身材以用户补充描述为准，未指定时采用自然匀称的比例，不要默认纤细模特身材、不要美化归一。人物完整着装；背景以用户描述为准，未指定时简洁中性。不添加文字或水印，未指定的特征不要发明。';
+  const dim = dimensionPrompt(dimension);
+  return `${dim}\n${head}\n${details}\n${output}${extra.trim() ? `\n${extra.trim()}` : ''}\n${dim}`;
 }
 
 const refSchema = {
@@ -74,6 +82,7 @@ export const TOOL_DEFINITIONS = [
       properties: {
         pose: refSchema, costume: refSchema, character: refSchema,
         prompt: { type: 'string', description: '补充描述，拼在默认组合提示词后' },
+        dimension: { type: 'string', enum: ['real', 'anime'], description: '画风强制二选一：real=三次元真人写实（默认），anime=二次元动画插画。最高优先级，优先于参考图画风' },
         size: { type: 'string', enum: ['1024x1024', '1024x1536', '1536x1024', '2048x2048', 'auto'], description: '默认 1024x1536' },
         wait: { type: 'boolean', description: '默认 true；false 立即返回 jobId' },
         save_to: { type: 'string', description: '仅 stdio：结果图保存到的本地路径' },
@@ -479,7 +488,7 @@ export function createToolCaller({
         if (ref) refs.push(ref);
       }
       if (!refs.length) throw new ToolError('至少提供 pose、costume、character 中的一个参考。');
-      return runGeneration(refs, composePrompt(refs, args.prompt || ''), {
+      return runGeneration(refs, composePrompt(refs, args.prompt || '', args.dimension === 'anime' ? 'anime' : 'real'), {
         size: args.size || '1024x1536', wait: args.wait !== false, saveTo: args.save_to,
       });
     },

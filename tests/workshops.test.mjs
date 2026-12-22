@@ -186,9 +186,10 @@ test('prompt fidelity audit: no built-in slimming/beautifying/style defaults any
   assert.match(describe.DESCRIBE_BODY_PROMPT, /禁止弱化成匀称或纤细/);
   assert.match(describe.CHARACTER_PROFILE_PROMPT, /禁止写成匀称或纤细/);
   assert.match(describe.COSTUME_COMPONENTS_PROMPT, /不要断言具体面料成分或品牌/);
-  // 标准图画风跟随参考，不强制写实摄影
-  assert.match(workshops.characterSheetPrompt(''), /画风跟随参考图/);
-  assert.doesNotMatch(workshops.characterSheetPrompt(''), /写实摄影质感/);
+  // 标准图画风按用户强制选择（默认三次元），不跟随参考图
+  assert.match(workshops.characterSheetPrompt(''), /画风强制·最高优先级/);
+  assert.match(workshops.characterSheetPrompt(''), /三次元真人摄影写实/);
+  assert.doesNotMatch(workshops.characterSheetPrompt(''), /画风跟随参考图/);
 });
 
 test('character sheet face crop: dual reference lock, crop rect clamp, free quota copy', () => {

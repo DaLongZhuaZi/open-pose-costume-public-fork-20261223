@@ -1,5 +1,7 @@
 // 姿势工坊 / 角色工坊纯逻辑：页签解析、提示词、标准角色图判定，供 UI 与单测共用。
 import type { Lang } from './types';
+import { dimensionPrompt } from './dimension';
+import type { DimensionMode } from './dimension';
 
 export type WorkshopTab = 'costume' | 'pose' | 'character';
 export const WORKSHOP_TABS: WorkshopTab[] = ['costume', 'pose', 'character'];
@@ -81,7 +83,7 @@ export const CHARACTER_SHEET_OUTFITS: Record<SheetOutfitStyle, string> = {
 export const CHARACTER_SHEET_OUTFIT = CHARACTER_SHEET_OUTFITS[DEFAULT_SHEET_OUTFIT];
 
 const sheetCommon = (outfit: SheetOutfitStyle) =>
-  `四个视角必须是同一个人：五官、脸型、发型发色、肤色、体型比例完全一致，${CHARACTER_SHEET_OUTFITS[outfit]}，站姿自然放松。纯白背景、统一柔和光线，画风跟随参考图（写实/插画等不擅自改变），各视角完整入画不裁断、间距均匀。不要文字、标签、边框、水印，不要其他人物。`;
+  `四个视角必须是同一个人：五官、脸型、发型发色、肤色、体型比例完全一致，${CHARACTER_SHEET_OUTFITS[outfit]}，站姿自然放松。纯白背景、统一柔和光线，画风严格按画风强制要求（不跟随参考图画风），各视角完整入画不裁断、间距均匀。不要文字、标签、边框、水印，不要其他人物。`;
 
 // 身材/身份锁定：防模型把参考图人物归一化美化成纤细模板（用户实测丰满原图变纤细）。
 export const CHARACTER_IDENTITY_LOCK =
@@ -90,7 +92,7 @@ export const CHARACTER_IDENTITY_LOCK =
 // 面部裁切参考：原图脸占比小/被头饰遮挡时，单参考身份锁定弱，模型易重绘成通用脸。
 // 生成时双参考输入：第1图原图（身材/发型整体），第2图面部特写裁切（脸部身份）。
 export const FACE_CROP_LOCK =
-  '双参考说明：共附两张参考图，是同一个人。第1图是人物原图，用于身材比例、发型整体与画风；第2图是同一人物的面部特写裁切放大图，是面部身份的最高依据——四个视角的脸（尤其正面全身与面部特写格）必须严格按第2图的这张脸生成：眼型大小与眼距、眼尾走向、卧蚕与睫毛眼线、眉形、鼻梁鼻头、唇形唇色与嘴角、脸型长宽与下巴、腮红位置浓淡、刘海形态与分缝，逐项与第2图一致，禁止换成通用漂亮脸、禁止平均化五官、禁止改变眼型与脸型。第2图中的帽子/头饰/手/背景/服装只是裁切带入的无关内容，一律忽略不要画入标准图；第2图头部若有倾斜，标准图摆正头部但五官本身不变。';
+  '双参考说明：共附两张参考图，是同一个人。第1图是人物原图，用于身材比例与发型整体（画风按画风强制要求，不跟随原图）；第2图是同一人物的面部特写裁切放大图，是面部身份的最高依据——四个视角的脸（尤其正面全身与面部特写格）必须严格按第2图的这张脸生成：眼型大小与眼距、眼尾走向、卧蚕与睫毛眼线、眉形、鼻梁鼻头、唇形唇色与嘴角、脸型长宽与下巴、腮红位置浓淡、刘海形态与分缝，逐项与第2图一致，禁止换成通用漂亮脸、禁止平均化五官、禁止改变眼型与脸型。第2图中的帽子/头饰/手/背景/服装只是裁切带入的无关内容，一律忽略不要画入标准图；第2图头部若有倾斜，标准图摆正头部但五官本身不变。';
 
 // 面部裁切框：中心与边长均为相对值（边长相对图片宽度），页面可调，本地裁切不计额度。
 export interface FaceCropSettings { centerX: number; centerY: number; size: number }
@@ -109,12 +111,13 @@ export function characterSheetPrompt(
   description = '',
   profile = '',
   outfit: SheetOutfitStyle = DEFAULT_SHEET_OUTFIT,
-  options: { faceCrop?: boolean } = {},
+  options: { faceCrop?: boolean; dimension?: DimensionMode } = {},
 ): string {
   const extra = description.trim();
   const archive = profile.trim();
-  return `把所附人物图解析成一张标准角色参考图（character reference sheet）：同一位人物在同一张图内以四个视角并排展示——正面全身、侧面全身、背面全身、面部特写。${sheetCommon(outfit)}
-${CHARACTER_IDENTITY_LOCK}${options.faceCrop ? `\n${FACE_CROP_LOCK}` : ''}${archive ? `\n人物特征档案（生成前对参考图的分析，四个视角都必须严格按此呈现面部、发型与身材比例，不得弱化其中写明的丰满程度与曲线）：${archive}` : ''}${extra ? `\n升级要求（在保持同一人物身份与身材比例的基础上按此调整，未提及的面部与身材特征一律保持参考图原样）：${extra}。调整要同时体现在全部四个视角上并保持一致；若升级要求明确指定了服装，则按指定服装替换上述标准图服装样式，否则保持所选样式。` : ''}`;
+  const dim = dimensionPrompt(options.dimension || 'real', 'zh');
+  return `${dim}\n把所附人物图解析成一张标准角色参考图（character reference sheet）：同一位人物在同一张图内以四个视角并排展示——正面全身、侧面全身、背面全身、面部特写。${sheetCommon(outfit)}
+${CHARACTER_IDENTITY_LOCK}${options.faceCrop ? `\n${FACE_CROP_LOCK}` : ''}${archive ? `\n人物特征档案（生成前对参考图的分析，四个视角都必须严格按此呈现面部、发型与身材比例，不得弱化其中写明的丰满程度与曲线）：${archive}` : ''}${extra ? `\n升级要求（在保持同一人物身份与身材比例的基础上按此调整，未提及的面部与身材特征一律保持参考图原样）：${extra}。调整要同时体现在全部四个视角上并保持一致；若升级要求明确指定了服装，则按指定服装替换上述标准图服装样式，否则保持所选样式。` : ''}\n${dim}`;
 }
 
 // 纯文字描述生成标准角色图（无参考图时后端要求至少一个参考，前端走占位参考通道时使用同一提示词）。
@@ -122,9 +125,11 @@ ${CHARACTER_IDENTITY_LOCK}${options.faceCrop ? `\n${FACE_CROP_LOCK}` : ''}${arch
 export function characterSheetFromTextPrompt(
   description: string,
   outfit: SheetOutfitStyle = DEFAULT_SHEET_OUTFIT,
+  dimension: DimensionMode = 'real',
 ): string {
   const effective = outfit === 'original' ? 'tshirt-jeans' : outfit;
-  return `根据以下文字描述创作一位人物，并生成一张标准角色参考图（character reference sheet）：同一位人物在同一张图内以四个视角并排展示——正面全身、侧面全身、背面全身、面部特写。${sheetCommon(effective)}身材比例严格按人物描述呈现：描述写丰满就丰满、写纤细就纤细，禁止自行纤细化或美化归一；描述未提及身材时采用匀称自然的比例，不要默认纤细模特身材；描述未提及画风时采用自然写实风格。若人物描述明确指定了服装，则按指定服装替换上述标准图服装样式，否则保持所选样式。\n人物描述：${description.trim()}。`;
+  const dim = dimensionPrompt(dimension, 'zh');
+  return `${dim}\n根据以下文字描述创作一位人物，并生成一张标准角色参考图（character reference sheet）：同一位人物在同一张图内以四个视角并排展示——正面全身、侧面全身、背面全身、面部特写。${sheetCommon(effective)}身材比例严格按人物描述呈现：描述写丰满就丰满、写纤细就纤细，禁止自行纤细化或美化归一；描述未提及身材时采用匀称自然的比例，不要默认纤细模特身材；画风严格按画风强制要求，描述中的画风词与之冲突时以强制要求为准。若人物描述明确指定了服装，则按指定服装替换上述标准图服装样式，否则保持所选样式。\n人物描述：${description.trim()}。\n${dim}`;
 }
 
 export const STANDARD_CHARACTER_TAG = '标准角色图';

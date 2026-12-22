@@ -363,7 +363,7 @@ test('optional character is a third original file without fetching its preview o
   assert.equal(files[2].name, 'character-upload.png');
   assert.deepEqual(Buffer.from(await files[2].arrayBuffer()), Buffer.from(png, 'base64'));
   assert.match(form.get('prompt'), /Reference 3 \(character\)/);
-  assert.match(form.get('prompt'), /identity and visual style/);
+  assert.match(form.get('prompt'), /MANDATORY STYLE - HIGHEST PRIORITY/);
   assert.ok(!form.get('prompt').includes(characterReference.file.name));
 });
 
@@ -378,7 +378,8 @@ test('character prompts describe actual role order in both languages without cha
   assert.match(zh, /参考图 3（人物）/);
   assert.match(zh, /保留其五官/);
   const original = api.referencePrompt(references, 'en');
-  assert.match(original, /^Create one complete character image/);
+  assert.match(original, /^\[MANDATORY STYLE - HIGHEST PRIORITY\]/);
+  assert.match(original, /Create one complete character image/);
   assert.doesNotMatch(original, /character illustration/);
   assert.ok(!original.includes('character reference'));
 });

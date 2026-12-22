@@ -4,6 +4,10 @@ import { isDepthVariant, poseDepthOrigin } from './pose-depth';
 import { isLocalReferenceAsset } from './custom-assets';
 import { atomflowRoute, imageRequestEndpoint } from './image-transport';
 import { isStandardCharacterText, standardCharacterDeclaration } from './workshops';
+import { dimensionPrompt } from './dimension';
+import type { DimensionMode } from './dimension';
+export { dimensionPrompt, loadDimensionMode, saveDimensionMode, DIMENSION_KEY } from './dimension';
+export type { DimensionMode } from './dimension';
 import { generateWithJobApi } from './image-job-transport';
 import type { JobPhase } from './image-job-transport';
 export type { JobPhase };
@@ -351,7 +355,7 @@ export function isStandardCharacterReference(ref: ImageReference): boolean {
   );
 }
 
-export function referencePrompt(references: ImageReference[], lang: Lang): string {
+export function referencePrompt(references: ImageReference[], lang: Lang, dimension: DimensionMode = 'real'): string {
   const hasCharacter = references.some((ref) => ref.kind === 'character');
   const roles = {
     pose: {
@@ -363,8 +367,8 @@ export function referencePrompt(references: ImageReference[], lang: Lang): strin
       en: 'Transfer only the visible garments, footwear and accessories, including design, colors, materials, fit/looseness and placement, onto the same person. Do not add or remove pieces, redesign or recolor them, or change a loose fit to slim or vice versa; how the clothing sits follows the final person\'s body naturally. Do not copy the product arrangement, empty spacing or ghost-mannequin appearance, and do not transfer the outfit model\'s body shape.',
     },
     character: {
-      zh: '保留此人物的身份、五官、脸型、发型发色、妆容、肤色、身材比例与丰满/纤细程度、画风，原样呈现，禁止纤细化、美化归一或改变胸腰臀比例；不复制人物参考的动作、服饰或头像裁切，不额外生成头像或其他视角。',
-      en: "Preserve this person's identity, facial features, face shape, hairstyle, hair color, makeup, skin tone, body proportions and fullness/slimness, and visual style exactly as shown. Do not slim, beautify-normalize, or change bust-waist-hip proportions. Do not copy this reference's pose, clothing or portrait crop, or add separate portraits or other views.",
+      zh: '保留此人物的身份、五官、脸型、发型发色、妆容、肤色、身材比例与丰满/纤细程度，原样呈现（画风不跟随参考图，严格按画风强制要求），禁止纤细化、美化归一或改变胸腰臀比例；不复制人物参考的动作、服饰或头像裁切，不额外生成头像或其他视角。',
+      en: "Preserve this person's identity, facial features, face shape, hairstyle, hair color, makeup, skin tone, body proportions and fullness/slimness exactly as shown (art style does not follow the reference; follow the mandatory style rule). Do not slim, beautify-normalize, or change bust-waist-hip proportions. Do not copy this reference's pose, clothing or portrait crop, or add separate portraits or other views.",
     },
   };
   const details = references
@@ -388,13 +392,15 @@ export function referencePrompt(references: ImageReference[], lang: Lang): strin
     lang === 'zh'
       ? '最终输出只有一张连续画面、一个人物、一个选定视角。禁止多面板、分栏、分镜、角色设定页、局部特写插图、其他角度附图或重复人物。所有参考信息融合到这一个人物中。'
       : 'Final output: one continuous scene, one person and one selected viewpoint only. No panels, columns, storyboards, character sheets, inset close-ups, additional-angle images or repeated people. Combine all references into that one person.';
-  if (hasCharacter)
-    return lang === 'zh'
-      ? `结合所附参考图创作一幅完整的人物图。人物参考决定身份与画风：保留其五官、脸型、发型发色、肤色与体型比例；姿势参考只决定动作、重心与观察角度，不迁移人偶线条和关节；服装参考只决定穿搭、颜色、版型与材质，不迁移服装模特的脸和站姿。让服装随动作自然形变，人物完整着装；背景、光线与画风以用户补充描述为准，未指定时用简洁中性背景且不改变人物参考的画风，不添加文字或水印，不制作拼贴或对照图。未被参考图或用户描述指定的特征不要发明或归一化。\n${details}\n${output}`
-      : `Create one complete character image from the attached references. Use the character reference for identity and visual style, preserving the face, hairstyle, hair color, skin tone and body proportions. Use the pose reference only for gesture, balance and viewpoint, without mannequin lines or joints. Use the costume reference only for outfit, colors, garment shape and materials, without copying the outfit model's face or stance. Make clothing drape naturally with the pose. Keep the character fully clothed. Background, lighting and visual style follow the user description; if unspecified, use a simple neutral background without changing the character reference's style. No text, watermark, collage or comparison layout. Do not invent or normalize any feature not specified by the references or the user.\n${details}\n${output}`;
-  return lang === 'zh'
-    ? `结合所附参考图创作一幅完整的人物图。遵循姿势参考的动作与重心，保留服装参考的穿搭、版型与材质细节；人物面部、身材与画风以用户补充描述为准，未指定时采用自然匀称的比例与跟随参考图的画风，不要默认纤细模特身材、不要美化归一、不要擅自改成插画或写真风格。人物完整着装；背景以用户描述为准，未指定时简洁中性。不添加文字或水印，未指定的特征不要发明。\n${details}\n${output}`
-    : `Create one complete character image from the attached references. Follow the pose and balance of the pose reference and the outfit, fit and material details of the costume reference. Face, body shape and visual style follow the user description; if unspecified, use natural balanced proportions and the references' style — do not default to a slim model body, beautify-normalize, or switch to illustration/photo style unasked. Keep the character fully clothed; background follows the user description, simple and neutral if unspecified. No text or watermark. Do not invent unspecified features.\n${details}\n${output}`;
+  const dim = dimensionPrompt(dimension, lang);
+  const body = hasCharacter
+    ? lang === 'zh'
+      ? `结合所附参考图创作一幅完整的人物图。人物参考决定身份：保留其五官、脸型、发型发色、肤色与体型比例；姿势参考只决定动作、重心与观察角度，不迁移人偶线条和关节；服装参考只决定穿搭、颜色、版型与材质，不迁移服装模特的脸和站姿。让服装随动作自然形变，人物完整着装；背景与光线以用户补充描述为准，未指定时用简洁中性背景，不添加文字或水印，不制作拼贴或对照图。未被参考图或用户描述指定的特征不要发明或归一化。\n${details}\n${output}`
+      : `Create one complete character image from the attached references. Use the character reference for identity, preserving the face, hairstyle, hair color, skin tone and body proportions. Use the pose reference only for gesture, balance and viewpoint, without mannequin lines or joints. Use the costume reference only for outfit, colors, garment shape and materials, without copying the outfit model's face or stance. Make clothing drape naturally with the pose. Keep the character fully clothed. Background and lighting follow the user description; if unspecified, use a simple neutral background. No text, watermark, collage or comparison layout. Do not invent or normalize any feature not specified by the references or the user.\n${details}\n${output}`
+    : lang === 'zh'
+      ? `结合所附参考图创作一幅完整的人物图。遵循姿势参考的动作与重心，保留服装参考的穿搭、版型与材质细节；人物面部与身材以用户补充描述为准，未指定时采用自然匀称的比例，不要默认纤细模特身材、不要美化归一。人物完整着装；背景以用户描述为准，未指定时简洁中性。不添加文字或水印，未指定的特征不要发明。\n${details}\n${output}`
+      : `Create one complete character image from the attached references. Follow the pose and balance of the pose reference and the outfit, fit and material details of the costume reference. Face and body shape follow the user description; if unspecified, use natural balanced proportions — do not default to a slim model body or beautify-normalize. Keep the character fully clothed; background follows the user description, simple and neutral if unspecified. No text or watermark. Do not invent unspecified features.\n${details}\n${output}`;
+  return `${dim}\n${body}\n${dim}`;
 }
 
 export function generationErrorCodeForStatus(_status: number, detail = ''): string {

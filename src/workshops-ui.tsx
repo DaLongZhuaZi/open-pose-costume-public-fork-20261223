@@ -25,6 +25,8 @@ import {
   validateReferenceFile,
 } from './generation';
 import type { ImageConfig, ImageReference } from './generation';
+import { loadDimensionMode, saveDimensionMode } from './dimension';
+import type { DimensionMode } from './dimension';
 import { generationCopy } from './generation-copy';
 import {
   characterSheetFromTextPrompt,
@@ -106,6 +108,9 @@ export const workshopsCopy = {
     charReanalyze: '重新分析',
     charAnalyzing: '分析面部与身材中…',
     charProfileReady: '档案已生成，可编辑修改；确认后点「生成标准角色图」。',
+    charDimension: '画风（必选，与一键生图共用）',
+    charDimensionReal: '三次元写实',
+    charDimensionAnime: '二次元',
     charOutfit: '标准图服装样式',
     charOutfitHint: '文字描述里明确指定服装时以描述为准。',
     charOutfitAthleticHigh: '高露出运动套装',
@@ -184,6 +189,9 @@ export const workshopsCopy = {
     charReanalyze: 'Re-analyze',
     charAnalyzing: 'Analyzing face & body…',
     charProfileReady: 'Profile ready — edit if needed, then generate the sheet.',
+    charDimension: 'Style (required, shared with studio)',
+    charDimensionReal: 'Realistic 3D',
+    charDimensionAnime: 'Anime 2D',
     charOutfit: 'Sheet outfit style',
     charOutfitHint: 'An outfit specified in the text description takes priority.',
     charOutfitAthleticHigh: 'High-exposure sport set',
@@ -686,6 +694,7 @@ export function CharacterWorkshopPage(props: PageProps) {
   const [sourceError, setSourceError] = useState('');
   const [description, setDescription] = useState('');
   const [outfit, setOutfit] = useState<SheetOutfitStyle>(DEFAULT_SHEET_OUTFIT);
+  const [dimension, setDimension] = useState<DimensionMode>(() => loadDimensionMode());
   const [profile, setProfile] = useState('');
   const [faceCropEnabled, setFaceCropEnabled] = useState(true);
   const [faceCrop, setFaceCrop] = useState<FaceCropSettings>(DEFAULT_FACE_CROP);
@@ -779,8 +788,8 @@ export function CharacterWorkshopPage(props: PageProps) {
     try {
       const useFaceCrop = hasImage && faceCropEnabled;
       const prompt = hasImage
-        ? characterSheetPrompt(description, profile, outfit, { faceCrop: useFaceCrop })
-        : characterSheetFromTextPrompt(description, outfit);
+        ? characterSheetPrompt(description, profile, outfit, { faceCrop: useFaceCrop, dimension })
+        : characterSheetFromTextPrompt(description, outfit, dimension);
       const extraFiles: File[] = [];
       if (useFaceCrop) {
         const sourceFile = source.file
@@ -920,6 +929,22 @@ export function CharacterWorkshopPage(props: PageProps) {
                 </div>
               </>
             )}
+            <div>
+              <p className="analyze-quota">{t.charDimension}</p>
+              <div className="workshop-scope-chips" role="group" aria-label={t.charDimension}>
+                {(['real', 'anime'] as DimensionMode[]).map((key) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className={dimension === key ? 'active' : ''}
+                    disabled={busy || analyzing}
+                    onClick={() => { setDimension(key); saveDimensionMode(key); }}
+                  >
+                    {key === 'real' ? t.charDimensionReal : t.charDimensionAnime}
+                  </button>
+                ))}
+              </div>
+            </div>
             <div>
               <p className="analyze-quota">{t.charOutfit}</p>
               <div className="workshop-scope-chips" role="group" aria-label={t.charOutfit}>

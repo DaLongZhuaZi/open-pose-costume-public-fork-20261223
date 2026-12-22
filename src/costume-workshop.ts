@@ -1,5 +1,7 @@
 // 服装工坊纯逻辑：拆解组件状态机、融合清单、提取/融合提示词，供 UI 与单测共用。
 import { getAuthToken } from './generation';
+import { dimensionPrompt } from './dimension';
+import type { DimensionMode } from './dimension';
 import type { Lang, Reference } from './types';
 
 export interface CostumeComponent {
@@ -193,15 +195,17 @@ export function fusionReady(list: FusionItem[], mode: FusionMode = 'set', supple
 // 融合提示词：set=多单品组合成完整套装平铺图；partial=只取每图指定部分融合成新款。不加人物。
 export function fusionPrompt(
   items: FusionItem[], supplement: string, lang: Lang, mode: FusionMode = 'set',
+  dimension: DimensionMode = 'real',
 ): string {
   const extra = supplement.trim();
+  const dim = dimensionPrompt(dimension, lang);
   if (mode === 'partial') {
     if (lang === 'zh') {
       const lines = items.map((item, index) => {
         const part = (item.part || '').trim();
         return `图${index + 1}（${item.title}）：${part ? `只取「${part}」` : '整件取用'}`;
       }).join('\n');
-      return `把所附 ${items.length} 张参考图中指定的部分取出来，融合成一件/一套全新的服装，生成一张新款服装参考图。
+      return `${dim}\n把所附 ${items.length} 张参考图中指定的部分取出来，融合成一件/一套全新的服装，生成一张新款服装参考图。
 取用清单（与参考图顺序严格对应）：
 ${lines}
 要求：每张图只取清单指定的部分，忽略该图其余的服装、人物、脸、头发、皮肤、背景与配饰，未指定的部分一律不要带入结果。把取用的部分组合成结构连贯的一件/一套新服装：上下衔接与接缝自然、比例协调、像同一件成衣，不要简单并排陈列、不要拼贴感。保留各取用部分原有的款式、颜色、材质、图案、版型松紧与细节原样，不要改色、不要把取用部分修细或美化归一、不要臆造未指定的单品。白底平铺或隐形人台展示，完整入画留边距、不裁断。不出现人物、脸、头发、皮肤或人体。${extra ? `补充要求：${extra}。` : ''}无文字、无标签、无边框。`;
@@ -210,18 +214,18 @@ ${lines}
       const part = (item.part || '').trim();
       return `Image ${index + 1} (${item.title}): ${part ? `take ONLY "${part}"` : 'take the whole item'}`;
     }).join('\n');
-    return `Take the specified parts from the ${items.length} attached reference images and fuse them into one brand-new garment/outfit, generating a single new-design reference image.
+    return `${dim}\nTake the specified parts from the ${items.length} attached reference images and fuse them into one brand-new garment/outfit, generating a single new-design reference image.
 Parts list (strictly matching reference order):
 ${lines}
 Requirements: from each image take ONLY the specified part; ignore all other garments, the person, face, hair, skin, background and accessories in that image — nothing unspecified may appear in the result. Combine the taken parts into one structurally coherent new garment/outfit with natural joins and seams and balanced proportions, like a single finished piece — not a side-by-side display, no collage look. Preserve each taken part's original design, colors, materials, patterns, fit/looseness and details exactly; do not recolor, slim or beautify-normalize any part, or invent unspecified items. White-background flat lay or invisible-body display, fully in frame with margin, nothing cropped. No person, face, hair, skin or human figure.${extra ? ` Extra: ${extra}.` : ''} No text, labels or borders.`;
   }
   const names = items.map((item, index) => `${index + 1}. ${item.title}`).join('\n');
   if (lang === 'zh')
-    return `把所附 ${items.length} 张参考图中的服装单品组合成一套完整穿搭套装，生成一张套装参考图。
+    return `${dim}\n把所附 ${items.length} 张参考图中的服装单品组合成一套完整穿搭套装，生成一张套装参考图。
 单品清单（与参考图顺序对应）：
 ${names}
 要求：所有单品都要出现且只出现一次，按穿搭逻辑整齐陈列为白底平铺或隐形人台展示（上装在上、下装在下、鞋履配饰在侧），完整入画留边距、不裁断。保留每件单品的款式、颜色、材质、版型松紧、长度与细节原样，不要改色、不要增删单品、不要把多件融成一件、不要把单品修细或美化归一。不出现人物、脸、头发、皮肤或人体。${extra ? `补充要求：${extra}。` : ''}无文字、无标签、无边框。`;
-  return `Combine the clothing items from the ${items.length} attached reference images into one complete outfit set and generate a single outfit reference image.
+  return `${dim}\nCombine the clothing items from the ${items.length} attached reference images into one complete outfit set and generate a single outfit reference image.
 Items (in reference order):
 ${names}
 Requirements: every item appears exactly once, arranged by outfit logic as a white-background flat lay or invisible-body display (tops above, bottoms below, footwear and accessories to the side), fully in frame with margin, nothing cropped. Preserve each item's design, colors, materials, fit/looseness, length and details exactly; do not recolor, add, remove or merge items, and do not slim or beautify-normalize any item. No person, face, hair, skin or human figure.${extra ? ` Extra: ${extra}.` : ''} No text, labels or borders.`;

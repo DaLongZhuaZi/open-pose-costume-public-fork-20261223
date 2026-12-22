@@ -4160,6 +4160,12 @@ dialog::backdrop {
   border-radius: 6px;
   color: #68768d;
 }
+.studio-dimension button {
+  flex: 1;
+  padding: 10px 9px;
+  font-size: 13px;
+  font-weight: 600;
+}
 .studio-styles button[aria-pressed='true'] {
   border-color: #b7c4f0;
   background: #eef2ff;
