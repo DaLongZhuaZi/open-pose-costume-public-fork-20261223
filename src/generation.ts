@@ -9,6 +9,7 @@ import type { DimensionMode } from './dimension';
 export { dimensionPrompt, loadDimensionMode, saveDimensionMode, DIMENSION_KEY } from './dimension';
 export type { DimensionMode } from './dimension';
 import { generateWithJobApi } from './image-job-transport';
+import { notifyTaskFinished } from './notifications';
 import type { JobPhase } from './image-job-transport';
 export type { JobPhase };
 
@@ -549,7 +550,33 @@ export function imageResult(payload: unknown): string {
   throw new ImageGenerationError('invalidResult');
 }
 
+// 统一出图入口：完成/失败在此发通知，覆盖全部工作流（生图/提取/解析/工坊/标准图）。
 export async function generateReferenceImage(
+  config: ImageConfig,
+  references: ImageReference[],
+  prompt: string,
+  signal: AbortSignal,
+  fetcher: typeof fetch = fetch,
+  options: { onJobStatus?: (status: JobPhase, queuePosition?: number) => void; category?: string } = {},
+): Promise<string> {
+  try {
+    const result = await generateReferenceImageInner(config, references, prompt, signal, fetcher, options);
+    notifyTaskFinished({ status: 'success', category: options.category });
+    return result;
+  } catch (error) {
+    const code = error instanceof ImageGenerationError ? error.code : '';
+    if (!signal.aborted && code !== 'cancelled') {
+      notifyTaskFinished({
+        status: 'failed',
+        category: options.category,
+        detail: error instanceof Error ? error.message : '',
+      });
+    }
+    throw error;
+  }
+}
+
+async function generateReferenceImageInner(
   config: ImageConfig,
   references: ImageReference[],
   prompt: string,

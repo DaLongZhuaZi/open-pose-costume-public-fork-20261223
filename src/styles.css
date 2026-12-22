@@ -5737,3 +5737,17 @@ dialog::backdrop {
 }
 :root[data-theme='dark'] .primary-button { background: #4a63c8; color: #fff; }
 :root[data-theme='dark'] .gallery-chips button.active { background: #4a63c8; border-color: #4a63c8; }
+
+/* 任务通知中心 */
+.notification-bell { position: relative; }
+.notification-bell small { position: absolute; top: -4px; right: -4px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: #d64545; color: #fff; font-size: 10px; line-height: 16px; text-align: center; }
+.notification-modal { max-width: 520px; }
+.notification-settings { display: grid; gap: 10px; margin: 14px 0; }
+.notification-settings label { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.notification-note { color: var(--ink-2); font-size: 13px; line-height: 1.6; }
+.notification-list { display: grid; gap: 8px; margin-top: 14px; max-height: 46vh; overflow: auto; }
+.notification-item { display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--border, var(--surface-2)); border-left: 3px solid #3a9d6e; border-radius: 10px; background: var(--surface-2); }
+.notification-item.failed { border-left-color: #d64545; }
+.notification-item span { color: var(--ink-2); font-size: 13px; overflow-wrap: anywhere; }
+.notification-item small { color: var(--ink-2); opacity: .75; }
+.notification-empty { color: var(--ink-2); }

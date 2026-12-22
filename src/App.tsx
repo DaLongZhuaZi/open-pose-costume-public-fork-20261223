@@ -5,6 +5,7 @@ import {
   ArrowDown,
   ArrowRight,
   ArrowUpRight,
+  Bell,
   Bookmark,
   BookOpen,
   Check,
@@ -49,6 +50,18 @@ import type { WorkshopTab } from './workshops';
 import { studioCopy } from './studio-copy';
 import { GalleryPage, galleryCopy } from './gallery-ui';
 import { applyTheme, loadThemeMode, saveThemeMode, watchSystemTheme } from './theme';
+import {
+  NOTIFICATION_EVENT,
+  loadNotificationHistory,
+  loadNotificationSettings,
+  markAllNotificationsRead,
+  primeNotificationSound,
+  requestSystemNotificationPermission,
+  saveNotificationSettings,
+  systemNotificationState,
+  unreadCount,
+} from './notifications';
+import type { NotificationSettings, TaskNotification } from './notifications';
 import type { ThemeMode } from './theme';
 import { extractCostume } from './costume-extraction';
 import { extractPose } from './pose-extraction';
@@ -135,6 +148,43 @@ export default function App() {
       : themeMode === 'light'
         ? lang === 'zh' ? '主题：浅色' : 'Theme: light'
         : lang === 'zh' ? '主题：深色' : 'Theme: dark';
+  const [notifications, setNotifications] = useState<TaskNotification[]>(() => loadNotificationHistory());
+  const [notificationSettings, setNotificationSettings] = useState<NotificationSettings>(() => loadNotificationSettings());
+  const [notificationPanel, setNotificationPanel] = useState(false);
+  const [systemNotifyState, setSystemNotifyState] = useState(() => systemNotificationState());
+  const unread = unreadCount(notifications);
+  useEffect(() => {
+    primeNotificationSound();
+    const onNotify = (event: Event) => {
+      const item = (event as CustomEvent<TaskNotification>).detail;
+      setNotifications(loadNotificationHistory());
+      setToast(item.title);
+      setTimeout(() => setToast(''), 6000);
+    };
+    window.addEventListener(NOTIFICATION_EVENT, onNotify);
+    return () => window.removeEventListener(NOTIFICATION_EVENT, onNotify);
+  }, []);
+  // 标签页标题未读数 + 后台闪烁（http 下系统通知不可用时的降级提醒）
+  useEffect(() => {
+    const base = lang === 'zh' ? 'Open Pose & Costume · 姿势与服装参考库' : 'Open Pose & Costume · Reference studio';
+    if (!unread) { document.title = base; return; }
+    const flagged = `(${unread}) ${lang === 'zh' ? '任务有结果' : 'Task update'} · ${base}`;
+    document.title = flagged;
+    let flip = false;
+    const timer = setInterval(() => {
+      if (!document.hidden) { document.title = flagged; return; }
+      flip = !flip;
+      document.title = flip ? flagged : base;
+    }, 1000);
+    const onVisible = () => { if (!document.hidden) document.title = flagged; };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); };
+  }, [unread, lang]);
+  const updateNotificationSettings = (patch: Partial<NotificationSettings>) => {
+    const next = { ...notificationSettings, ...patch };
+    setNotificationSettings(next);
+    saveNotificationSettings(next);
+  };
   const [showDomainNotice, setShowDomainNotice] = useState(() =>
     window.location.hostname === 'hongye007.github.io' &&
     !storageGet('opc-domain-notice-opt-out-v2', false, (value): value is boolean => typeof value === 'boolean'),
@@ -1373,6 +1423,15 @@ export default function App() {
               <Info size={17} />
             </button>
             <button
+              className="theme-button notification-bell"
+              onClick={() => { setNotificationPanel(true); setNotifications(markAllNotificationsRead()); }}
+              aria-label={lang === 'zh' ? '任务通知' : 'Task notifications'}
+              title={lang === 'zh' ? '任务通知' : 'Task notifications'}
+            >
+              <Bell size={16} />
+              {unread > 0 && <small>{unread > 9 ? '9+' : unread}</small>}
+            </button>
+            <button
               className="theme-button"
               onClick={cycleTheme}
               aria-label={themeLabel}
@@ -2488,6 +2547,65 @@ export default function App() {
             <button className="text-action" onClick={() => setDeleteDialog(null)}>
               {studioCopy[lang].saveAssetCancel}
             </button>
+          </div>
+        </Modal>
+      )}
+      {notificationPanel && (
+        <Modal onClose={() => setNotificationPanel(false)} label={lang === 'zh' ? '任务通知' : 'Task notifications'} className="notification-modal">
+          <div className="panel-heading">
+            <div>
+              <span className="section-kicker">NOTIFICATIONS</span>
+              <h2>{lang === 'zh' ? '任务通知' : 'Task notifications'}</h2>
+            </div>
+            <button className="icon-button" aria-label={t.close} onClick={() => setNotificationPanel(false)}>
+              <X size={21} />
+            </button>
+          </div>
+          <div className="notification-settings">
+            {([
+              ['enabled', lang === 'zh' ? '任务完成/失败通知' : 'Task finish/fail alerts'],
+              ['sound', lang === 'zh' ? '提示音' : 'Sound'],
+              ['vibrate', lang === 'zh' ? '震动（手机）' : 'Vibration (phone)'],
+            ] as [keyof NotificationSettings, string][]).map(([key, label]) => (
+              <label key={key}>
+                <input
+                  type="checkbox"
+                  checked={notificationSettings[key]}
+                  onChange={(event) => updateNotificationSettings({ [key]: event.target.checked })}
+                />
+                <span>{label}</span>
+              </label>
+            ))}
+          </div>
+          <p className="notification-note">
+            {systemNotifyState === 'unsupported-insecure'
+              ? lang === 'zh'
+                ? '当前是 HTTP 地址，浏览器不允许系统通知/推送。已启用页面内通知、标题未读闪烁、提示音与震动；切到其他 App 后网页会被挂起，无法推送。改用 HTTPS 域名（或 Tailscale HTTPS）访问后，这里可开启系统通知。'
+                : 'This HTTP origin cannot use system notifications or push. In-page alerts, title badge, sound and vibration are on; switching apps suspends the page. Use an HTTPS origin to enable system notifications.'
+              : systemNotifyState === 'granted'
+                ? lang === 'zh' ? '系统通知已开启，任务完成/失败会弹系统通知。' : 'System notifications are on.'
+                : systemNotifyState === 'denied'
+                  ? lang === 'zh' ? '系统通知已被浏览器拒绝，可在浏览器站点设置里重新允许。' : 'System notifications were denied in browser settings.'
+                  : lang === 'zh' ? '可开启系统通知，后台也能收到任务结果。' : 'Enable system notifications for background alerts.'}
+          </p>
+          {systemNotifyState === 'default' && (
+            <button
+              className="primary-button"
+              onClick={() => void requestSystemNotificationPermission().then(() => setSystemNotifyState(systemNotificationState()))}
+            >
+              {lang === 'zh' ? '开启系统通知' : 'Enable system notifications'}
+            </button>
+          )}
+          <div className="notification-list">
+            {notifications.length === 0 ? (
+              <p className="notification-empty">{lang === 'zh' ? '暂无任务通知，生成完成或失败后会出现在这里。' : 'No task notifications yet.'}</p>
+            ) : notifications.map((item) => (
+              <div key={item.id} className={`notification-item ${item.status}`}>
+                <strong>{item.title}</strong>
+                <span>{item.body}</span>
+                <small>{new Date(item.at).toLocaleString(lang === 'zh' ? 'zh-CN' : 'en-US')}</small>
+              </div>
+            ))}
           </div>
         </Modal>
       )}
