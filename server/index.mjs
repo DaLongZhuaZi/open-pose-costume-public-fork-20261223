@@ -506,7 +506,7 @@ async function submitJob(request, response) {
   } catch {
     throw new ApiError(400, 'invalid_references');
   }
-  if (!Array.isArray(manifest) || !manifest.length || manifest.length > MAX_REFERENCES)
+  if (!Array.isArray(manifest) || manifest.length > MAX_REFERENCES) // 空数组=纯文字生图
     throw new ApiError(400, 'invalid_references');
   const references = [];
   for (const entry of manifest) {

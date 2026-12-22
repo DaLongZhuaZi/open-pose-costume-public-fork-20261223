@@ -38,7 +38,10 @@ import { Modal, RemoteImage } from './ui';
 import { ImageSettings, ImageSettingsButton } from './generation-ui';
 import { GenerationStudio } from './generation-studio';
 import { ImageAnalysisPage, analyzeCopy } from './image-analysis-ui';
-import { CostumeWorkshopPage, workshopCopy } from './costume-workshop-ui';
+import { CostumeWorkshopPage } from './costume-workshop-ui';
+import { CharacterWorkshopPage, PoseWorkshopPage, workshopsCopy } from './workshops-ui';
+import { parseWorkshopTab } from './workshops';
+import type { WorkshopTab } from './workshops';
 import { studioCopy } from './studio-copy';
 import { extractCostume } from './costume-extraction';
 import { extractPose } from './pose-extraction';
@@ -125,6 +128,7 @@ export default function App() {
       ? (viewParam as View)
       : 'all',
   );
+  const [workshopTab, setWorkshopTab] = useState<WorkshopTab>(parseWorkshopTab(initialParams.get('tab')));
   const [query, setQuery] = useState(initialParams.get('q') || '');
   const [category, setCategory] = useState(initialParams.get('category') || 'all');
   const [hair, setHair] = useState(initialParams.get('hair') || 'all');
@@ -658,7 +662,7 @@ export default function App() {
       : view === 'analyze'
         ? analyzeCopy[lang].title
         : view === 'workshop'
-          ? workshopCopy[lang].title
+          ? workshopsCopy[lang].title
           : navItems.find((item) => item.key === view)!.label;
   const projectOpen = panel === 'project';
   const mobileLibraryActive = !projectOpen && view !== 'studio' && view !== 'saved' && view !== 'analyze' && view !== 'workshop';
@@ -1132,8 +1136,8 @@ export default function App() {
           onClick={openWorkshop}
         >
           <Scissors size={19} />
-          <span>{workshopCopy[lang].title}</span>
-          <small>2</small>
+          <span>{workshopsCopy[lang].title}</span>
+          <small>3</small>
         </button>
         <div className="sidebar-bottom">
           <div className="content-switch">
@@ -1251,7 +1255,7 @@ export default function App() {
           onClick={openWorkshop}
         >
           <Scissors size={21} strokeWidth={!projectOpen && view === 'workshop' ? 2.4 : 1.9} />
-          <span>{workshopCopy[lang].title}</span>
+          <span>{workshopsCopy[lang].title}</span>
         </button>
         <button
           className={!projectOpen && view === 'saved' ? 'active' : ''}
@@ -1748,19 +1752,71 @@ export default function App() {
           />
         </main>
         <main className="analyze-main" hidden={view !== 'workshop'}>
-          <CostumeWorkshopPage
-            lang={lang}
-            config={imageConfig}
-            items={eligible}
-            onApplyFile={(file) => {
-              void applyReferenceFile(file, 'costume').then((ok) => {
-                if (ok) openStudio();
-              });
-            }}
-            onSaved={() => void refreshCatalog()}
-            onLoginRequired={() => setPanel('settings')}
-            notify={notify}
-          />
+          <div className="workshop-tabs" role="tablist" aria-label={workshopsCopy[lang].title}>
+            {(
+              [
+                ['costume', workshopsCopy[lang].tabCostume],
+                ['pose', workshopsCopy[lang].tabPose],
+                ['character', workshopsCopy[lang].tabCharacter],
+              ] as [WorkshopTab, string][]
+            ).map(([tab, label]) => (
+              <button
+                key={tab}
+                type="button"
+                role="tab"
+                aria-selected={workshopTab === tab}
+                className={workshopTab === tab ? 'active' : ''}
+                onClick={() => setWorkshopTab(tab)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {workshopTab === 'costume' && (
+            <CostumeWorkshopPage
+              lang={lang}
+              config={imageConfig}
+              items={eligible}
+              onApplyFile={(file) => {
+                void applyReferenceFile(file, 'costume').then((ok) => {
+                  if (ok) openStudio();
+                });
+              }}
+              onSaved={() => void refreshCatalog()}
+              onLoginRequired={() => setPanel('settings')}
+              notify={notify}
+            />
+          )}
+          {workshopTab === 'pose' && (
+            <PoseWorkshopPage
+              lang={lang}
+              config={imageConfig}
+              items={eligible}
+              onApplyFile={(file, kind) => {
+                void applyReferenceFile(file, kind).then((ok) => {
+                  if (ok) openStudio();
+                });
+              }}
+              onSaved={() => void refreshCatalog()}
+              onLoginRequired={() => setPanel('settings')}
+              notify={notify}
+            />
+          )}
+          {workshopTab === 'character' && (
+            <CharacterWorkshopPage
+              lang={lang}
+              config={imageConfig}
+              items={eligible}
+              onApplyFile={(file, kind) => {
+                void applyReferenceFile(file, kind).then((ok) => {
+                  if (ok) openStudio();
+                });
+              }}
+              onSaved={() => void refreshCatalog()}
+              onLoginRequired={() => setPanel('settings')}
+              notify={notify}
+            />
+          )}
         </main>
         <main className="studio-main" hidden={view !== 'studio'}>
           <GenerationStudio

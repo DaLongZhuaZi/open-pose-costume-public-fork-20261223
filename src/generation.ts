@@ -3,6 +3,7 @@ import type { Kind, Lang, Reference, Variant } from './types';
 import { isDepthVariant, poseDepthOrigin } from './pose-depth';
 import { isLocalReferenceAsset } from './custom-assets';
 import { atomflowRoute, imageRequestEndpoint } from './image-transport';
+import { isStandardCharacterText, standardCharacterDeclaration } from './workshops';
 import { generateWithJobApi } from './image-job-transport';
 import type { JobPhase } from './image-job-transport';
 export type { JobPhase };
@@ -24,6 +25,7 @@ interface ReferenceDetails {
   title: Reference['title'];
   keywords: Reference['keywords'];
   variant: Variant;
+  tags?: string[];
 }
 export interface GalleryImageReference extends ReferenceDetails {
   kind: Kind;
@@ -304,6 +306,13 @@ export function clearImageConfig() {
   setSiteToken('');
 }
 
+export function isStandardCharacterReference(ref: ImageReference): boolean {
+  if (ref.kind !== 'character') return false;
+  return isStandardCharacterText(
+    [ref.title.zh, ref.title.en, ref.keywords.zh, ref.keywords.en, ...(ref.tags || [])].join(' '),
+  );
+}
+
 export function referencePrompt(references: ImageReference[], lang: Lang): string {
   const hasCharacter = references.some((ref) => ref.kind === 'character');
   const roles = {
@@ -327,6 +336,8 @@ export function referencePrompt(references: ImageReference[], lang: Lang): strin
         lang === 'zh'
           ? `参考图 ${index + 1}（${ref.kind === 'pose' ? '姿势' : ref.kind === 'costume' ? '服装' : '人物'}）：${roles[ref.kind].zh}`
           : `Reference ${index + 1} (${ref.kind}): ${roles[ref.kind].en}`;
+      if (ref.kind === 'character' && isStandardCharacterReference(ref))
+        return `${detail} ${standardCharacterDeclaration(lang)}`;
       if (ref.kind !== 'pose' || !isDepthVariant(ref.variant)) return detail;
       return `${detail} ${
         lang === 'zh'
@@ -475,7 +486,7 @@ export async function generateReferenceImage(
   options: { onJobStatus?: (status: JobPhase, queuePosition?: number) => void } = {},
 ): Promise<string> {
   const valid = normalizeImageConfig(config);
-  if (!references.length || !prompt.trim()) throw new ImageGenerationError('missingReference');
+  if (!prompt.trim()) throw new ImageGenerationError('missingReference'); // 零参考=纯文字生图（角色工坊）
   const jobApiUrl = import.meta.env.VITE_IMAGE_JOB_API_URL || '';
   const timeout = new AbortController();
   const timer = setTimeout(() => timeout.abort(), jobApiUrl.trim() ? 900_000 : 180_000);

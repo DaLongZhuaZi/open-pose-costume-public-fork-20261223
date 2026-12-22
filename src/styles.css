@@ -5633,3 +5633,20 @@ dialog::backdrop {
   .workshop-scope-chips button { padding: 6px 12px; }
   .workshop-manual-add label:first-of-type { flex: 1 1 100%; }
 }
+
+/* 工坊三页签（服装/姿势/角色）与姿势/角色工坊 */
+.workshop-tabs { display: flex; gap: 8px; margin: 14px 0 4px; flex-wrap: wrap; }
+.workshop-tabs button { flex: 1 1 0; min-width: 0; min-height: 42px; padding: 9px 10px; border: 1px solid var(--line, #e3e6ee); border-radius: 12px; background: #fff; color: inherit; font: inherit; font-size: 15px; cursor: pointer; white-space: nowrap; }
+.workshop-tabs button.active { border-color: var(--blue, #2f6fed); color: var(--blue, #2f6fed); background: #f0f4ff; font-weight: 700; }
+.workshop-text-field { display: grid; gap: 6px; font-size: 13px; color: var(--muted); min-width: 0; }
+.workshop-text-field input, .workshop-text-field textarea { width: 100%; min-width: 0; box-sizing: border-box; padding: 9px 11px; border: 1px solid var(--line, #e3e6ee); border-radius: 9px; background: #fff; color: inherit; font: inherit; font-size: 13.5px; }
+.workshop-tweak-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 8px 0; }
+.workshop-tweak-row .workshop-scope-text { flex: 1 1 240px; }
+.workshop-pose-preview { display: flex; gap: 14px; align-items: flex-start; margin-top: 14px; padding: 12px; border: 1px solid var(--line, #e3e6ee); border-radius: 12px; background: #fff; }
+.workshop-pose-preview img { width: 150px; max-width: 42vw; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 9px; background: #fafbfc; }
+.workshop-pose-preview > div { flex: 1; min-width: 0; display: grid; gap: 8px; justify-items: start; }
+.studio-standard-sheet { margin: 8px 0; }
+@media (max-width: 640px) {
+  .workshop-tweak-row button { width: 100%; }
+  .workshop-pose-preview img { width: 118px; }
+}

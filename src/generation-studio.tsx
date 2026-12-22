@@ -30,8 +30,10 @@ import {
   imageConfigReady,
   imageServiceForConfig,
   imageSizesForConfig,
+  isStandardCharacterReference,
   referencePrompt,
 } from './generation';
+import { standardCharacterDeclaration } from './workshops';
 import type { GenerationJob, ImageConfig, ImageReference } from './generation';
 import {
   deleteGenerationRecord,
@@ -471,6 +473,7 @@ export function GenerationStudio({
   const [picker, setPicker] = useState<Kind | null>(null);
   const [style, setStyle] = useState<Style>('follow');
   const [extra, setExtra] = useState('');
+  const [standardSheet, setStandardSheet] = useState(false);
   useEffect(() => {
     if (appliedDescription) setExtra(appliedDescription.text);
   }, [appliedDescription]);
@@ -511,8 +514,13 @@ export function GenerationStudio({
   const missing = kinds.filter(
     (kind) => kind !== 'character' && !references.some((ref) => ref.kind === kind),
   );
+  const characterRef = references.find((ref) => ref.kind === 'character');
+  const sheetDeclaration =
+    characterRef && standardSheet && !isStandardCharacterReference(characterRef)
+      ? `\n${standardCharacterDeclaration(lang)}`
+      : '';
   const autoPrompt = references.length
-    ? `${referencePrompt(references, lang)}${style !== 'follow' ? `\n${t.style}: ${t[style]}.` : ''}${extra.trim() ? `\n${extra.trim()}` : ''}`
+    ? `${referencePrompt(references, lang)}${sheetDeclaration}${style !== 'follow' ? `\n${t.style}: ${t[style]}.` : ''}${extra.trim() ? `\n${extra.trim()}` : ''}`
     : '';
   const fingerprint = referenceFingerprint(references);
   const customActive = customPrompt?.references === fingerprint;
@@ -969,6 +977,17 @@ export function GenerationStudio({
             placeholder={t.extraHint}
             rows={3}
           />
+          {characterRef && (
+            <label className="workshop-mine-toggle studio-standard-sheet">
+              <input
+                type="checkbox"
+                checked={standardSheet || isStandardCharacterReference(characterRef)}
+                disabled={loading || isStandardCharacterReference(characterRef)}
+                onChange={(e) => { setStandardSheet(e.target.checked); setCustomPrompt(null); }}
+              />
+              <span>{lang === 'zh' ? '人物参考是标准角色图（多角度）' : 'Character reference is a standard character sheet'}</span>
+            </label>
+          )}
           <div className="description-entry-actions">
             <button
               type="button"

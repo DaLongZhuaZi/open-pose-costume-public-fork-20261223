@@ -85,7 +85,7 @@ test('workshop copy quota and bottom nav has five items including workshop', () 
   const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
   const nav = app.slice(app.indexOf('mobile-bottom-nav'), app.indexOf('</nav>', app.indexOf('mobile-bottom-nav')));
   assert.equal((nav.match(/<button/g) || []).length, 5);
-  assert.match(nav, /workshopCopy/);
+  assert.match(nav, /workshopsCopy\[lang\]\.title/);
   const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
   assert.match(css, /\.mobile-bottom-nav \{ grid-template-columns: repeat\(5, minmax\(0, 1fr\)\); \}/);
 });
