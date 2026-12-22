@@ -1,4 +1,4 @@
-import { getSiteToken } from './generation';
+import { getAuthToken } from './generation';
 import type { ImageReference } from './generation';
 import type { Kind, Reference } from './types';
 
@@ -49,7 +49,7 @@ function apiBase(): string {
 }
 
 async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
-  const token = getSiteToken();
+  const token = getAuthToken();
   if (!token) throw Error('login_required');
   const response = await fetch(`${apiBase()}${path}`, {
     ...init,
@@ -57,6 +57,7 @@ async function apiFetch(path: string, init: RequestInit = {}): Promise<Response>
   });
   if (!response.ok) {
     const payload = await response.json().catch(() => null);
+    if (response.status === 401) throw Error('token_invalid');
     throw Error(payload?.error?.detail || `HTTP ${response.status}`);
   }
   return response;

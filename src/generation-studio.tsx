@@ -26,7 +26,7 @@ import { generationCopy } from './generation-copy';
 import { studioCopy } from './studio-copy';
 import {
   formatHistoryError,
-  getSiteToken,
+  getAuthToken,
   imageConfigReady,
   imageServiceForConfig,
   imageSizesForConfig,
@@ -499,7 +499,7 @@ export function GenerationStudio({
   const [serverHistoryPage, setServerHistoryPage] = useState(1);
   const [serverHistoryError, setServerHistoryError] = useState(false);
   const [siteStats, setSiteStats] = useState<SiteStats | null>(null);
-  const siteLoggedIn = Boolean(getSiteToken());
+  const siteLoggedIn = Boolean(getAuthToken());
   const [elapsed, setElapsed] = useState(0);
   const [imageFailed, setImageFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -558,7 +558,7 @@ export function GenerationStudio({
     return () => restoredUrls.current.forEach(URL.revokeObjectURL);
   }, []);
   const loadServerHistory = (page: number, append = false) => {
-    if (!getSiteToken()) return;
+    if (!getAuthToken()) return;
     void fetchServerHistory(page, 20)
       .then((result) => {
         setServerHistory((rows) => (append ? [...rows, ...result.items] : result.items));
@@ -569,7 +569,7 @@ export function GenerationStudio({
       .catch(() => setServerHistoryError(true));
   };
   const refreshSiteStats = () => {
-    if (!getSiteToken()) return;
+    if (!getAuthToken()) return;
     void fetchSiteStats().then(setSiteStats).catch(() => {});
   };
   useEffect(() => {

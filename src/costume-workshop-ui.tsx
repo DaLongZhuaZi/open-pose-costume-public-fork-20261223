@@ -21,7 +21,7 @@ import { isMineAsset, saveAssetToLibrary } from './asset-library';
 import {
   formatGenerationError,
   generateReferenceImage,
-  getSiteToken,
+  getAuthToken,
   ImageGenerationError,
   normalizeImageConfig,
   validateReferenceFile,
@@ -105,6 +105,7 @@ const copy = {
     selectAtLeastOne: '至少勾选一件组件再提取。',
     needSource: '先上传图片或从服饰库选一套服装。',
     loginRequired: '请先登录本站后再操作（在生图设置里登录）。',
+    tokenInvalid: '登录 Token 无效或已过期，请到生图设置重新登录或粘贴新 Token。',
     invalid: '图片无效：仅支持 PNG、JPG、WebP，最大 10 MB。',
     waiting: '等待提取',
     queued: '排队中…',
@@ -186,6 +187,7 @@ const copy = {
     selectAtLeastOne: 'Tick at least one item to extract.',
     needSource: 'Upload an image or pick an outfit from the library first.',
     loginRequired: 'Please log in to this site first (in generation settings).',
+    tokenInvalid: 'Your sign-in token is invalid or expired. Sign in again or paste a new token in generation settings.',
     invalid: 'Invalid image: PNG, JPG or WebP only, up to 10 MB.',
     waiting: 'Waiting',
     queued: 'Queued…',
@@ -397,6 +399,7 @@ export function CostumeWorkshopPage({
 
   function errorText(error: unknown): string {
     if (error instanceof Error && error.message === 'login_required') return t.loginRequired;
+    if (error instanceof Error && error.message === 'token_invalid') return t.tokenInvalid;
     const code = error instanceof ImageGenerationError ? error.code : 'networkFailed';
     const summary =
       generationCopy[lang][code as keyof typeof generationCopy.zh] ||
@@ -406,7 +409,7 @@ export function CostumeWorkshopPage({
   }
 
   function requireLogin(): boolean {
-    if (getSiteToken()) return true;
+    if (getAuthToken()) return true;
     notify(t.loginRequired);
     onLoginRequired();
     return false;

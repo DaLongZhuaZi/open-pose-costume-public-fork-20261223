@@ -66,7 +66,7 @@ export function DescriptionLibraryDialog({
       setCategories(result.categories);
       setError('');
     } catch (err) {
-      if (err instanceof Error && err.message === 'login_required') {
+      if (err instanceof Error && (err.message === 'login_required' || err.message === 'token_invalid')) {
         onClose();
         onLoginRequired();
         return;
@@ -124,7 +124,9 @@ export function DescriptionLibraryDialog({
     } catch (err) {
       setError(err instanceof Error && err.message === 'login_required'
         ? t.descriptionLoginRequired
-        : err instanceof Error ? err.message : t.descriptionFailed);
+        : err instanceof Error && err.message === 'token_invalid'
+          ? t.saveAssetTokenInvalid
+          : err instanceof Error ? err.message : t.descriptionFailed);
     } finally {
       setBusy(false);
     }
@@ -154,7 +156,9 @@ export function DescriptionLibraryDialog({
     } catch (err) {
       setError(err instanceof Error && err.message === 'login_required'
         ? t.descriptionLoginRequired
-        : `${t.describeFailed}：${err instanceof Error ? err.message : ''}`);
+        : err instanceof Error && err.message === 'token_invalid'
+          ? t.saveAssetTokenInvalid
+          : `${t.describeFailed}：${err instanceof Error ? err.message : ''}`);
     } finally {
       setAnalyzing(false);
     }

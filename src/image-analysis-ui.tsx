@@ -17,7 +17,7 @@ import { analyzeBodyImage, createDescription } from './description-library';
 import { defaultAssetTitle, saveAssetToLibrary } from './asset-library';
 import {
   formatGenerationError,
-  getSiteToken,
+  getAuthToken,
   ImageGenerationError,
   normalizeImageConfig,
   validateReferenceFile,
@@ -63,6 +63,7 @@ const copy = {
         ? `本次解析 ${count} 项，共消耗 ${count} 次每日额度（每项 1 次），失败各自自动回补。已解析成功的项目不会重复解析、不重复扣额度；服装与姿势提取在本站串行执行，后一路会显示排队中。`
         : '已选项目均已解析完成，不再消耗额度。勾选新项目可补解析，或在卡片上点重新解析。',
     loginRequired: '请先登录本站后再解析（在生图设置里登录）。',
+    tokenInvalid: '登录 Token 无效或已过期，请到生图设置重新登录或粘贴新 Token。',
     invalid: '图片无效：仅支持 PNG、JPG、WebP，最大 10 MB。',
     lanes: {
       costume: '服装',
@@ -110,6 +111,7 @@ const copy = {
         ? `This run analyzes ${count} item${count > 1 ? 's' : ''} and uses ${count} daily credit${count > 1 ? 's' : ''} (1 per item). Failures are refunded individually. Items already analyzed are not re-run or re-charged; outfit and pose extraction run serially, so the later lane shows as queued.`
         : 'All selected items are already analyzed, so no credits will be used. Tick a new item to analyze it, or re-analyze from its card.',
     loginRequired: 'Please log in to this site before analyzing (in generation settings).',
+    tokenInvalid: 'Your sign-in token is invalid or expired. Sign in again or paste a new token in generation settings.',
     invalid: 'Invalid image: PNG, JPG or WebP only, up to 10 MB.',
     lanes: {
       costume: 'Outfit',
@@ -233,6 +235,7 @@ export function ImageAnalysisPage({
 
   function laneErrorText(error: unknown): string {
     if (error instanceof Error && error.message === 'login_required') return t.loginRequired;
+    if (error instanceof Error && error.message === 'token_invalid') return t.tokenInvalid;
     const code = error instanceof ImageGenerationError ? error.code : 'networkFailed';
     const summary =
       generationCopy[lang][code as keyof typeof generationCopy.zh] ||
@@ -287,7 +290,7 @@ export function ImageAnalysisPage({
       return;
     }
     if (!pending.length) return;
-    if (!getSiteToken()) {
+    if (!getAuthToken()) {
       notify(t.loginRequired);
       onLoginRequired();
       return;
@@ -306,7 +309,7 @@ export function ImageAnalysisPage({
 
   function retryLane(key: AnalysisLaneKey) {
     if (!source) return;
-    if (!getSiteToken()) {
+    if (!getAuthToken()) {
       notify(t.loginRequired);
       onLoginRequired();
       return;
@@ -317,7 +320,7 @@ export function ImageAnalysisPage({
   async function saveLane(key: AnalysisLaneKey): Promise<boolean> {
     const title = titles[key].trim();
     if (!title || lanes[key].status !== 'success' || lanes[key].savedId) return false;
-    if (!getSiteToken()) {
+    if (!getAuthToken()) {
       notify(t.loginRequired);
       onLoginRequired();
       return false;

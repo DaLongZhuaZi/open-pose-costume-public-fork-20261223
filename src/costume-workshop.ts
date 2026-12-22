@@ -1,5 +1,5 @@
 // 服装工坊纯逻辑：拆解组件状态机、融合清单、提取/融合提示词，供 UI 与单测共用。
-import { getSiteToken } from './generation';
+import { getAuthToken } from './generation';
 import type { Lang, Reference } from './types';
 
 export interface CostumeComponent {
@@ -236,7 +236,7 @@ export async function analyzeCostumeComponents(
   remaining: number;
   notFound?: boolean;
 }> {
-  const token = getSiteToken();
+  const token = getAuthToken();
   if (!token) throw Error('login_required');
   const base = (import.meta.env.VITE_IMAGE_JOB_API_URL || '/api').replace(/\/+$/, '');
   let body: BodyInit;
@@ -257,7 +257,7 @@ export async function analyzeCostumeComponents(
   });
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
-    if (response.status === 401) throw Error('login_required');
+    if (response.status === 401) throw Error('token_invalid');
     const err = payload?.error || {};
     const raw = err.detail || err.message || `HTTP ${response.status}`;
     throw Error(

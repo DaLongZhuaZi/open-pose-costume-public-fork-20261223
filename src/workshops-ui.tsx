@@ -18,7 +18,7 @@ import { hasPoseDepth } from './pose-depth';
 import {
   formatGenerationError,
   generateReferenceImage,
-  getSiteToken,
+  getAuthToken,
   ImageGenerationError,
   normalizeImageConfig,
   validateReferenceFile,
@@ -40,7 +40,10 @@ export const workshopsCopy = {
     tabCostume: '服装',
     tabPose: '姿势',
     tabCharacter: '角色',
+    loggedIn: '已登录本站',
+    notLoggedIn: '未登录本站（点右上角设置登录）',
     loginRequired: '请先登录本站后再操作（在生图设置里登录）。',
+    tokenInvalid: '登录 Token 无效或已过期，请到生图设置重新登录或粘贴新 Token。',
     invalid: '图片无效：仅支持 PNG、JPG、WebP，最大 10 MB。',
     replace: '更换图片',
     uploadHint: '点击选择，或拖拽、粘贴。PNG、JPG、WebP，最大 10 MB。',
@@ -95,7 +98,10 @@ export const workshopsCopy = {
     tabCostume: 'Costume',
     tabPose: 'Pose',
     tabCharacter: 'Character',
+    loggedIn: 'Signed in to this site',
+    notLoggedIn: 'Not signed in (use settings at top right)',
     loginRequired: 'Please sign in to this site first (in generation settings).',
+    tokenInvalid: 'Your sign-in token is invalid or expired. Sign in again or paste a new token in generation settings.',
     invalid: 'Invalid image: PNG, JPG or WebP, up to 10 MB.',
     replace: 'Replace image',
     uploadHint: 'Click to choose, or drag and drop / paste. PNG, JPG, WebP, up to 10 MB.',
@@ -178,6 +184,7 @@ function useWorkshopHelpers(props: PageProps) {
   const t = workshopsCopy[props.lang] as Copy;
   function errorText(error: unknown): string {
     if (error instanceof Error && error.message === 'login_required') return t.loginRequired;
+    if (error instanceof Error && error.message === 'token_invalid') return t.tokenInvalid;
     const code = error instanceof ImageGenerationError ? error.code : 'networkFailed';
     const summary =
       generationCopy[props.lang][code as keyof typeof generationCopy.zh] ||
@@ -186,7 +193,7 @@ function useWorkshopHelpers(props: PageProps) {
     return error instanceof Error && error.message ? error.message : summary;
   }
   function requireLogin(): boolean {
-    if (getSiteToken()) return true;
+    if (getAuthToken()) return true;
     props.notify(t.loginRequired);
     props.onLoginRequired();
     return false;

@@ -1,4 +1,4 @@
-import { getSiteToken } from './generation';
+import { getAuthToken } from './generation';
 
 // 文字描述素材库客户端（与后端 /api/descriptions 对接，登录鉴权）。
 export interface DescriptionItem {
@@ -45,7 +45,7 @@ function apiBase(): string {
 }
 
 async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
-  const token = getSiteToken();
+  const token = getAuthToken();
   if (!token) throw Error('login_required');
   const response = await fetch(`${apiBase()}${path}`, {
     ...init,
@@ -53,7 +53,7 @@ async function apiFetch(path: string, init: RequestInit = {}): Promise<Response>
   });
   if (!response.ok) {
     const payload = await response.json().catch(() => null);
-    if (response.status === 401) throw Error('login_required');
+    if (response.status === 401) throw Error('token_invalid');
     const err = payload?.error || {};
     const raw = err.detail || err.message || `HTTP ${response.status}`;
     throw Error(

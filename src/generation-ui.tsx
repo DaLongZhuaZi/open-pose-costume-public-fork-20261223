@@ -26,9 +26,11 @@ import {
   imageServiceForConfig,
   imageServicePresets,
   imageSizesForConfig,
-  getSiteToken,
+  AuthError,
+  getAuthToken,
   loadImageConfigState,
   loginSite,
+  verifySiteToken,
   saveImageConfigState,
 } from './generation';
 import type { GenerationJob, ImageConfig, ImageService } from './generation';
@@ -194,7 +196,8 @@ export function ImageSettings({
   const serviceDrafts = useRef(initialDrafts);
   const [showKey, setShowKey] = useState(false);
   const [sitePassword, setSitePassword] = useState('');
-  const [siteLoggedIn, setSiteLoggedIn] = useState(() => Boolean(getSiteToken()));
+  const [siteTokenInput, setSiteTokenInput] = useState('');
+  const [siteLoggedIn, setSiteLoggedIn] = useState(() => Boolean(getAuthToken()));
   const [siteLoginBusy, setSiteLoginBusy] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
   const [error, setError] = useState('');
@@ -202,7 +205,12 @@ export function ImageSettings({
   useEffect(() => {
     if (!siteLoggedIn) return;
     let alive = true;
-    void fetchSiteStats().then((stats) => { if (alive) setSiteStats(stats); }).catch(() => {});
+    void fetchSiteStats().then((stats) => { if (alive) setSiteStats(stats); }).catch((failure) => {
+      if (alive && failure instanceof Error && failure.message === 'token_invalid') {
+        setSiteLoggedIn(false);
+        setError(t.siteTokenInvalid);
+      }
+    });
     return () => { alive = false; };
   }, [siteLoggedIn]);
   const update = (key: keyof ImageConfig, value: string | boolean) => {
@@ -242,7 +250,7 @@ export function ImageSettings({
           onSubmit={(event) => {
             event.preventDefault();
             try {
-              if (service === 'site' && !getSiteToken() && !draft.apiKey) {
+              if (service === 'site' && !getAuthToken() && !draft.apiKey) {
                 setError(t.siteCaveat);
                 return;
               }
@@ -347,9 +355,11 @@ export function ImageSettings({
           {service === 'site' && (
             <div className="api-key-field">
               <label htmlFor="site-password">{t.sitePassword}</label>
+              <small className="api-key-hint" role="status">
+                {siteLoggedIn ? t.siteLoggedIn : t.siteNotLoggedIn}
+              </small>
               {siteLoggedIn ? (
                 <>
-                  <small className="api-key-hint">{t.siteLoggedIn}</small>
                   {siteStats && (
                     <div className="site-stats-panel" role="status">
                       <strong>{t.siteStatsTitle}</strong>
@@ -396,6 +406,50 @@ export function ImageSettings({
                     </button>
                   </span>
                   <small className="api-key-hint">{t.siteLoginHint}</small>
+                  <label htmlFor="site-token">{t.siteTokenLabel}</label>
+                  <span className="api-key-input">
+                    <input
+                      id="site-token"
+                      type="password"
+                      autoComplete="off"
+                      spellCheck={false}
+                      placeholder={t.siteTokenPlaceholder}
+                      value={siteTokenInput}
+                      onChange={(e) => setSiteTokenInput(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={siteLoginBusy || !siteTokenInput.trim()}
+                      onClick={async () => {
+                        setSiteLoginBusy(true);
+                        setError('');
+                        try {
+                          const pasted = siteTokenInput.trim();
+                          const stats = await verifySiteToken(pasted);
+                          setSiteStats(stats as SiteStats);
+                          setSiteLoggedIn(true);
+                          setSiteTokenInput('');
+                          const next = { ...draft, apiKey: pasted, rememberKey: true };
+                          serviceDrafts.current.site = next;
+                          setDraft(next);
+                        } catch (failure) {
+                          setError(
+                            failure instanceof AuthError && failure.code === 'token_invalid'
+                              ? `${t.siteTokenInvalid}${failure.message ? `（${failure.message}）` : ''}`
+                              : failure instanceof Error && failure.message
+                                ? failure.message
+                                : t.storageFailed,
+                          );
+                        } finally {
+                          setSiteLoginBusy(false);
+                        }
+                      }}
+                    >
+                      {t.siteTokenLogin}
+                    </button>
+                  </span>
+                  <small className="api-key-hint">{t.siteTokenHint}</small>
                 </>
               )}
             </div>

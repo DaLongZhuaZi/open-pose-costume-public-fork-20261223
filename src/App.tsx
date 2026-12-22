@@ -81,7 +81,7 @@ import {
   renameLibraryAsset,
   saveAssetToLibrary,
 } from './asset-library';
-import { getSiteToken } from './generation';
+import { getAuthToken } from './generation';
 import { ReferenceFilters, ReferenceBadges, CategoryFilter } from './reference-filters';
 import { FilterSelect } from './filter-select';
 import type { Sort, View } from './library';
@@ -385,7 +385,7 @@ export default function App() {
     }
   }, []);
   function openSaveAsset(file: File, kind: Kind, source: 'slot' | 'extraction') {
-    if (!getSiteToken()) {
+    if (!getAuthToken()) {
       notify(studioCopy[lang].saveAssetLoginRequired);
       setPanel('settings');
       return;
@@ -421,7 +421,9 @@ export default function App() {
       setSaveAssetError(
         error instanceof Error && error.message === 'login_required'
           ? studioCopy[lang].saveAssetLoginRequired
-          : studioCopy[lang].saveAssetFailed,
+          : error instanceof Error && error.message === 'token_invalid'
+            ? studioCopy[lang].saveAssetTokenInvalid
+            : studioCopy[lang].saveAssetFailed,
       );
     } finally {
       setSaveAssetBusy(false);
@@ -1752,6 +1754,9 @@ export default function App() {
           />
         </main>
         <main className="analyze-main" hidden={view !== 'workshop'}>
+          <p className="workshop-login-status" role="status">
+            {getAuthToken() ? workshopsCopy[lang].loggedIn : workshopsCopy[lang].notLoggedIn}
+          </p>
           <div className="workshop-tabs" role="tablist" aria-label={workshopsCopy[lang].title}>
             {(
               [

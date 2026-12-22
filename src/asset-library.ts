@@ -1,4 +1,4 @@
-import { getSiteToken } from './generation';
+import { getAuthToken } from './generation';
 import type { Kind, Lang, Reference } from './types';
 
 // 网页上传/提取保存到 overlay 素材库（与 MCP 素材同一张表，id mcp- 前缀）。
@@ -33,7 +33,7 @@ function apiBase(): string {
 }
 
 async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
-  const token = getSiteToken();
+  const token = getAuthToken();
   if (!token) throw Error('login_required');
   const response = await fetch(`${apiBase()}${path}`, {
     ...init,
@@ -41,7 +41,7 @@ async function apiFetch(path: string, init: RequestInit = {}): Promise<Response>
   });
   if (!response.ok) {
     const payload = await response.json().catch(() => null);
-    if (response.status === 401) throw Error('login_required');
+    if (response.status === 401) throw Error('token_invalid');
     throw Error(payload?.error?.detail || payload?.error?.message || `HTTP ${response.status}`);
   }
   return response;

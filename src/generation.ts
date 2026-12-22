@@ -59,6 +59,44 @@ export const SITE_BASE_URL = 'https://opc-site.local';
 export function getSiteToken(): string {
   try { return localStorage.getItem(SITE_TOKEN_KEY) || ''; } catch { return ''; }
 }
+// 统一鉴权读取：本站登录 token 优先，其次本站服务配置里填的 Token/API Key。
+export function resolveAuthToken(siteToken: string, configApiKey: string): string {
+  return siteToken.trim() || configApiKey.trim();
+}
+export function getAuthToken(): string {
+  try {
+    return resolveAuthToken(getSiteToken(), loadImageConfigState().configs.site.apiKey || '');
+  } catch {
+    return getSiteToken();
+  }
+}
+export class AuthError extends Error {
+  constructor(public code: string, message = '') { super(message); }
+}
+// 401 且本地有 token = token 无效/过期；本地无 token = 未登录。
+export function authErrorCode(status: number, hadToken: boolean): string {
+  if (status !== 401) return '';
+  return hadToken ? 'token_invalid' : 'login_required';
+}
+// 粘贴 Token 登录：调 /api/stats 验证，成功存为本站 token 并返回用量。
+export async function verifySiteToken(
+  token: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ remaining: number; dailyLimit: number }> {
+  const value = token.trim();
+  if (!value) throw new AuthError('login_required');
+  const base = (import.meta.env.VITE_IMAGE_JOB_API_URL || '/api').replace(/\/+$/, '');
+  const response = await fetchImpl(`${base}/stats`, {
+    headers: { Authorization: `Bearer ${value}` },
+  });
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) {
+    const detail = payload?.error?.detail || payload?.error?.message || `HTTP ${response.status}`;
+    throw new AuthError(authErrorCode(response.status, true) || 'verify_failed', detail);
+  }
+  setSiteToken(value);
+  return payload;
+}
 export function setSiteToken(token: string) {
   try {
     if (token) localStorage.setItem(SITE_TOKEN_KEY, token);
@@ -514,7 +552,7 @@ export async function generateReferenceImage(
     for (const reference of references)
       if ('file' in reference) await validateReferenceFile(reference.file, reference.kind);
     const service = imageServiceForConfig(valid);
-    const siteToken = getSiteToken() || (service === 'site' ? valid.apiKey : '');
+    const siteToken = getAuthToken() || (service === 'site' ? valid.apiKey : '');
     if (service === 'site' && (!jobApiUrl.trim() || !siteToken))
       throw new ImageGenerationError('providerFailed', '请先在生图设置中登录本站后再生成。', 'site');
     if (service === 'atomflow' && jobApiUrl.trim() && atomflowRoute(imageEndpoint(valid.baseUrl)) && !siteToken)
