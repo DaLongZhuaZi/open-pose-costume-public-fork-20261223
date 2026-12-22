@@ -33,19 +33,42 @@ export function isCustomAsset(value: string, kind?: Kind, base = siteBase()): bo
   }
 }
 
+/** Overlay library assets (web/MCP saved) served by this installation's API. */
+export function isMineAsset(value: string, base = siteBase()): boolean {
+  if (!base) return false;
+  try {
+    const url = new URL(value, base);
+    return (
+      url.origin === base.origin &&
+      !url.username &&
+      !url.password &&
+      !url.search &&
+      !url.hash &&
+      ['http:', 'https:'].includes(url.protocol) &&
+      /^\/api\/assets\/mcp-[0-9a-f-]{36}\/image$/.test(url.pathname)
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function resolveCustomAssets(catalog: Catalog, base = siteBase()): Catalog {
   if (!base) return catalog;
   return {
     ...catalog,
     items: catalog.items.map((item) =>
-      item.collection !== 'custom'
+      item.collection !== 'custom' && item.collection !== 'mine'
         ? item
         : {
             ...item,
             variants: item.variants.map((variant) => {
               const asset = (value: string) => {
                 const url = new URL(value, base).href;
-                if (!isCustomAsset(url, item.kind, base)) throw Error('Invalid custom asset');
+                const valid =
+                  item.collection === 'mine'
+                    ? isMineAsset(url, base)
+                    : isCustomAsset(url, item.kind, base);
+                if (!valid) throw Error('Invalid custom asset');
                 return url;
               };
               return {
@@ -70,7 +93,8 @@ export function resolveCustomAssets(catalog: Catalog, base = siteBase()): Catalo
 }
 
 export function isLocalReferenceAsset(value: string, kind?: Kind, base = siteBase()): boolean {
-  if (isCustomAsset(value, kind, base) || isModelOriginal(value, kind)) return true;
+  if (isCustomAsset(value, kind, base) || isMineAsset(value, base) || isModelOriginal(value, kind))
+    return true;
   if (
     !import.meta.env.DEV ||
     !base ||

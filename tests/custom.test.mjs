@@ -400,3 +400,40 @@ test('generation and ZIP download fetch the custom original, without sending the
     );
   }
 });
+
+test('mine library assets resolve to same-origin URLs and pass generation validation', async (t) => {
+  globalThis.location = { origin: 'http://210.126.232.128:38001', href: 'http://210.126.232.128:38001/' };
+  t.after(() => delete globalThis.location);
+  const id = 'mcp-e468fb88-a15b-41e9-b8d3-516876ccefa3';
+  const image = `api/assets/${id}/image`;
+  const mineCatalog = {
+    items: [{
+      id, kind: 'pose', collection: 'mine',
+      title: { zh: '我的姿势', en: 'My pose' },
+      keywords: { zh: '', en: '' },
+      variants: [{ id: `${id}-front`, angle: 'front', label: { zh: '正面', en: 'Front' }, thumbnail: image, image, original: image }],
+    }],
+    stats: {},
+  };
+  const resolved = assets.resolveCustomAssets(mineCatalog, new URL('http://210.126.232.128:38001/'));
+  const variant = resolved.items[0].variants[0];
+  assert.equal(variant.original, `http://210.126.232.128:38001/api/assets/${id}/image`);
+  assert.ok(assets.isMineAsset(variant.original, new URL('http://210.126.232.128:38001/')));
+  assert.ok(!assets.isMineAsset(`https://other.example/api/assets/${id}/image`, new URL('http://210.126.232.128:38001/')));
+  // Relative original (unresolved) must not throw in generation validation either.
+  const png = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
+  for (const original of [variant.original, image]) {
+    const result = await generation.generateReferenceImage(
+      { ...generation.defaultImageConfig, apiKey: 'test-key' },
+      [{ kind: 'pose', title: mineCatalog.items[0].title, keywords: mineCatalog.items[0].keywords, variant: { ...variant, original } }],
+      'draw',
+      new AbortController().signal,
+      async (url, options) => {
+        if (options?.method === 'POST') return Response.json({ data: [{ url: 'https://result.example/mine.png' }] });
+        assert.equal(url, variant.original);
+        return new Response(png, { headers: { 'Content-Type': 'image/png' } });
+      },
+    );
+    assert.equal(result, 'https://result.example/mine.png');
+  }
+});

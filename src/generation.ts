@@ -480,7 +480,10 @@ export async function generateReferenceImage(
   try {
     const urls = references.map((reference) => {
       if ('file' in reference) return null;
-      const url = new URL(reference.variant.original);
+      const url = new URL(
+        reference.variant.original,
+        typeof location === 'undefined' ? undefined : location.href,
+      );
       const allowedOrigins = [
         `https://ai-${reference.kind === 'character' ? 'portrait' : reference.kind}-gallery.pages.dev`,
         ...(reference.kind === 'costume' ? ['https://ai-costume-anime-gallery.pages.dev'] : []),
