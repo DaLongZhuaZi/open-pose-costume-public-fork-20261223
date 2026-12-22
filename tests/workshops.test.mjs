@@ -44,10 +44,15 @@ test('character sheet prompts: four views, upgrade description, text-only', () =
   const sheet = workshops.characterSheetPrompt('');
   assert.match(sheet, /正面全身、侧面全身、背面全身、面部特写/);
   assert.match(sheet, /四个视角必须是同一个人/);
-  // 默认运动套装（实测对比后选定）：凸显曲线、全覆盖、避触发词
-  assert.equal(workshops.DEFAULT_SHEET_OUTFIT, 'sport');
-  assert.match(sheet, /合身短袖运动上衣/);
-  assert.match(sheet, /完整覆盖腰腹不露腰/);
+  // 默认高露出运动套装（2026-12-23 高露出度实测保真最佳，用户选定）：凸显曲线、避触发词
+  assert.equal(workshops.DEFAULT_SHEET_OUTFIT, 'athletic-high');
+  assert.deepEqual(workshops.SHEET_OUTFIT_STYLES, [
+    'athletic-high', 'swimsuit-one', 'swimsuit-two', 'sport', 'bodysuit', 'tshirt-jeans', 'original',
+  ]);
+  assert.match(sheet, /贴身哑光纯黑短款运动上衣/);
+  assert.match(sheet, /sports-bra style cropped athletic top/);
+  assert.match(sheet, /高腰紧身运动短裤/);
+  assert.match(sheet, /露出腰腹/);
   const bodysuit = workshops.characterSheetPrompt('', '', 'bodysuit');
   assert.match(bodysuit, /贴身哑光中性灰连体运动塑形服/);
   assert.match(bodysuit, /form-fitting matte neutral-gray athletic bodysuit, full coverage, modest athletic wear/);
@@ -70,11 +75,21 @@ test('character sheet prompts: four views, upgrade description, text-only', () =
   const textOnly = workshops.characterSheetFromTextPrompt('齐肩短发圆脸女性');
   assert.match(textOnly, /人物描述：齐肩短发圆脸女性/);
   assert.match(textOnly, /标准角色参考图/);
-  assert.match(textOnly, /高腰紧身瑜伽长裤/);
+  assert.match(textOnly, /高腰紧身运动短裤/);
   assert.match(textOnly, /明确指定了服装.*按指定服装替换上述标准图服装样式/);
   assert.match(textOnly, /身材比例严格按人物描述呈现/);
   assert.match(textOnly, /不要默认纤细模特身材/);
-  // 服装样式可选择：四种样式各进提示词，保真约束不随样式丢失
+  // 泳衣可选（实测措辞）：连体/两件式各进提示词，保真约束不随样式丢失
+  const swimsuitOne = workshops.characterSheetPrompt('', '档案', 'swimsuit-one');
+  assert.match(swimsuitOne, /纯黑连体竞技泳衣/);
+  assert.match(swimsuitOne, /modest one-piece athletic swimsuit, high-cut leg openings/);
+  assert.match(swimsuitOne, /禁止纤细化、禁止美化归一/);
+  const swimsuitTwo = workshops.characterSheetPrompt('', '档案', 'swimsuit-two');
+  assert.match(swimsuitTwo, /两件式运动泳衣/);
+  assert.match(swimsuitTwo, /athletic two-piece \/ sports bikini top/);
+  assert.match(swimsuitTwo, /高腰紧身运动泳裤/);
+  assert.match(swimsuitTwo, /禁止纤细化、禁止美化归一/);
+  // 服装样式可选择：其余样式各进提示词，保真约束不随样式丢失
   const tshirt = workshops.characterSheetPrompt('', '档案', 'tshirt-jeans');
   assert.match(tshirt, /贴身纯色短袖T恤/);
   assert.match(tshirt, /高腰紧身牛仔长裤/);
@@ -87,7 +102,7 @@ test('character sheet prompts: four views, upgrade description, text-only', () =
   const original = workshops.characterSheetPrompt('', '档案', 'original');
   assert.match(original, /保留参考图中的原服装/);
   assert.match(original, /不发明新装饰、不改色、不换款/);
-  for (const p of [tshirt, sport, original]) assert.doesNotMatch(p, /nude|naked|underwear|lingerie/i);
+  for (const p of [sheet, swimsuitOne, swimsuitTwo, tshirt, sport, original]) assert.doesNotMatch(p, /nude|naked|underwear|lingerie/i);
   // 纯文字 original 退化为日常合身服装；默认样式在列
   assert.match(workshops.characterSheetFromTextPrompt('圆脸女性', 'original'), /贴身纯色短袖T恤/);
   assert.ok(workshops.SHEET_OUTFIT_STYLES.includes(workshops.DEFAULT_SHEET_OUTFIT));

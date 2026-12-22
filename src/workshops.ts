@@ -31,13 +31,39 @@ No face, hair, skin, clothing, shoes, accessories, props, text, labels or border
 }
 
 // 标准角色图服装样式：用户可选择，默认取实测身材保真最佳者（见 PROGRESS 对比记录）。
-// 全部方案共同要求：合身呈现真实曲线、全覆盖、无裸露细节、避触发词；
+// 2026-12-23 高露出度实测：高露出运动套装与两件式运动泳衣保真最佳且未被拒，
+// 连体泳衣收敛最差；用户选定默认高露出运动套装、泳衣作可选。
+// 全部方案共同要求：合身呈现真实曲线、无裸露细节、避触发词；
 // 用户文字明确指定服装时按指定替换所选样式。
-export type SheetOutfitStyle = 'bodysuit' | 'tshirt-jeans' | 'sport' | 'original';
-export const SHEET_OUTFIT_STYLES: SheetOutfitStyle[] = ['bodysuit', 'tshirt-jeans', 'sport', 'original'];
-export const DEFAULT_SHEET_OUTFIT: SheetOutfitStyle = 'sport';
+export type SheetOutfitStyle =
+  | 'athletic-high'
+  | 'swimsuit-one'
+  | 'swimsuit-two'
+  | 'sport'
+  | 'bodysuit'
+  | 'tshirt-jeans'
+  | 'original';
+export const SHEET_OUTFIT_STYLES: SheetOutfitStyle[] = [
+  'athletic-high',
+  'swimsuit-one',
+  'swimsuit-two',
+  'sport',
+  'bodysuit',
+  'tshirt-jeans',
+  'original',
+];
+export const DEFAULT_SHEET_OUTFIT: SheetOutfitStyle = 'athletic-high';
 
 export const CHARACTER_SHEET_OUTFITS: Record<SheetOutfitStyle, string> = {
+  // 高露出运动套装（默认，实测保真最佳）：腰腹露出使腰线与腰臀比清晰。
+  'athletic-high':
+    '全身视角穿同一套高露出度运动套装：贴身哑光纯黑短款运动上衣（sports-bra style cropped athletic top，面料紧贴上身轮廓、完整呈现肩宽与胸部饱满程度，衣长到肋骨下方、露出腰腹）+ 高腰紧身运动短裤（high-waist fitted athletic shorts，紧贴腰臀腿线条）+ 简洁运动鞋。腰腹露出使腰线与腰臀比清晰可见，清晰呈现胸腰臀曲线、胯宽、臀围与大腿小腿线条，运动面料自然跟随身体曲线、不压平不收细；纯色、无图案、无logo、无装饰。面部特写保留妆容与发型特征',
+  // 连体泳衣（可选）：实测收敛最差，保留供用户选择。
+  'swimsuit-one':
+    '全身视角穿同一件纯黑连体竞技泳衣（modest one-piece athletic swimsuit, high-cut leg openings，贴身剪裁完整呈现肩宽、胸腰臀曲线、腰线与臀腿线条）+ 赤脚。泳衣面料紧贴身体轮廓、不压平不收细；纯色、无图案、无logo、无装饰。面部特写保留妆容与发型特征',
+  // 两件式运动泳衣（可选）：实测与高露出运动套装保真接近。
+  'swimsuit-two':
+    '全身视角穿同一套两件式运动泳衣：贴身纯黑运动泳衣上衣（athletic two-piece / sports bikini top，面料紧贴上身轮廓、完整呈现肩宽与胸部饱满程度，露出腰腹）+ 高腰紧身运动泳裤（high-waist athletic swim shorts，紧贴腰臀腿线条）+ 赤脚。腰腹露出使腰线与腰臀比清晰可见，清晰呈现胸腰臀曲线、胯宽、臀围与大腿小腿线条，不压平不收细；纯色、无图案、无logo、无装饰。面部特写保留妆容与发型特征',
   // A 灰塑形服：3D 素体/雕塑建模参考式，紧贴轮廓。
   bodysuit:
     '全身视角穿同一套贴身哑光中性灰连体运动塑形服（form-fitting matte neutral-gray athletic bodysuit, full coverage, modest athletic wear, like a 3D character base mesh / sculpture modeling reference）：面料紧贴身体轮廓，清晰呈现肩宽、胸腰臀曲线、腰线、臀腿线条与整体身材比例，如雕塑素体般凸显体型特点；全覆盖、无图案、无装饰、无褶皱堆叠，不露皮肤细节。面部特写保留妆容与发型特征',
@@ -92,7 +118,7 @@ export function isStandardCharacterText(text: string): boolean {
 }
 
 // 生图时标准图的专属声明：多角度是同一人，只生成单人、按姿势槽；
-// 标准图中的服装（塑形服/T恤牛仔裤/运动套装/原服装）只是体型参考，
+// 标准图中的服装（运动套装/泳衣/塑形服/T恤牛仔裤/原服装等）只是体型参考，
 // 最终服装以服饰槽为准，不画进成图。
 export function standardCharacterDeclaration(lang: Lang): string {
   return lang === 'zh'

@@ -101,9 +101,12 @@ export const workshopsCopy = {
     charProfileReady: '档案已生成，可编辑修改；确认后点「生成标准角色图」。',
     charOutfit: '标准图服装样式',
     charOutfitHint: '文字描述里明确指定服装时以描述为准。',
+    charOutfitAthleticHigh: '高露出运动套装',
+    charOutfitSwimsuitOne: '连体泳衣',
+    charOutfitSwimsuitTwo: '两件式运动泳衣',
+    charOutfitSport: '运动套装（盖腰腹）',
     charOutfitBodysuit: '灰塑形服',
     charOutfitTshirt: 'T恤+牛仔裤',
-    charOutfitSport: '运动套装',
     charOutfitOriginal: '保留原服装',
     charResult: '标准角色图',
     charDefaultTitle: '标准角色',
@@ -171,9 +174,12 @@ export const workshopsCopy = {
     charProfileReady: 'Profile ready — edit if needed, then generate the sheet.',
     charOutfit: 'Sheet outfit style',
     charOutfitHint: 'An outfit specified in the text description takes priority.',
+    charOutfitAthleticHigh: 'High-exposure sport set',
+    charOutfitSwimsuitOne: 'One-piece swimsuit',
+    charOutfitSwimsuitTwo: 'Two-piece sport swimsuit',
+    charOutfitSport: 'Sport set (covered waist)',
     charOutfitBodysuit: 'Gray bodysuit',
     charOutfitTshirt: 'T-shirt + jeans',
-    charOutfitSport: 'Sport set',
     charOutfitOriginal: 'Keep original outfit',
     charResult: 'Standard character sheet',
     charDefaultTitle: 'Standard character',
@@ -813,10 +819,15 @@ export function CharacterWorkshopPage(props: PageProps) {
                     disabled={busy || analyzing || (style === 'original' && !hasImage)}
                     onClick={() => setOutfit(style)}
                   >
-                    {style === 'bodysuit' ? t.charOutfitBodysuit
-                      : style === 'tshirt-jeans' ? t.charOutfitTshirt
-                      : style === 'sport' ? t.charOutfitSport
-                      : t.charOutfitOriginal}
+                    {{
+                      'athletic-high': t.charOutfitAthleticHigh,
+                      'swimsuit-one': t.charOutfitSwimsuitOne,
+                      'swimsuit-two': t.charOutfitSwimsuitTwo,
+                      sport: t.charOutfitSport,
+                      bodysuit: t.charOutfitBodysuit,
+                      'tshirt-jeans': t.charOutfitTshirt,
+                      original: t.charOutfitOriginal,
+                    }[style]}
                   </button>
                 ))}
               </div>
