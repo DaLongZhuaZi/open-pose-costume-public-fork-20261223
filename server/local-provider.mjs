@@ -1,0 +1,196 @@
+// 本地 RTX3060 provider：经 tailnet 调 TX_2 ComfyUI（Qwen-Image-2.1 Q4_K_M 多参考）。
+// ComfyUI 只绑 tailnet IP、无鉴权，绝不暴露公网；opc-api 是唯一调用方。
+// 本地离线明确报错，绝不自动回落云端（用户手动切换）。
+import { randomInt } from 'node:crypto';
+
+export const LOCAL_MODEL = 'qwen-image-2.1-Q4_K_M';
+export const LOCAL_OFFLINE_DETAIL =
+  '本地 RTX3060 离线：无法连接 ComfyUI（电脑未开机或 ComfyUI 未启动）。未自动切换云端，请开机后重试或手动切回本站 Gemini。';
+
+// 前端尺寸 -> 本地画布（6GB 显存 768 档，约 0.6MP）
+const LOCAL_SIZES = {
+  '1024x1536': [640, 960],
+  '1536x1024': [960, 640],
+  '1024x1024': [768, 768],
+  '2048x2048': [768, 768],
+  auto: [640, 960],
+};
+
+export function localSizeFor(size) {
+  return LOCAL_SIZES[size] || LOCAL_SIZES.auto;
+}
+
+export function buildComfyWorkflow({ prompt, size, imageNames = [], seed = randomInt(0, 2 ** 31) }) {
+  const [width, height] = localSizeFor(size);
+  const workflow = {
+    1: { class_type: 'UnetLoaderGGUF', inputs: { unet_name: 'qwen-image-2.1-Q4_K_M.gguf' } },
+    // QwenImage21Cache 实测采样 17.8s/it -> 6.8s/it（20步 cfg3 er_sde 不变，保真优先）。
+    2: { class_type: 'QwenImage21Cache', inputs: { model: ['1', 0], device: 'cpu', dtype: 'int8' } },
+    3: {
+      class_type: 'CLIPLoader',
+      inputs: { clip_name: 'qwen3vl_8b_int8_convrot.safetensors', type: 'qwen_image', device: 'cpu' },
+    },
+    4: { class_type: 'VAELoader', inputs: { vae_name: 'qwen_image_2.1_vae_bf16.safetensors' } },
+    5: {
+      class_type: 'TextEncodeQwenImage21',
+      inputs: {
+        clip: ['3', 0],
+        vae: ['4', 0],
+        prompt,
+        negative_prompt: '多人，拼贴，文字，水印，低质量，变形，模糊',
+        resolution: 768,
+      },
+    },
+    7: {
+      class_type: 'KSampler',
+      inputs: {
+        model: ['2', 0],
+        positive: ['5', 0],
+        negative: ['5', 1],
+        // 有参考图时用编码器 latent（画布跟随参考图）；纯文字用空 latent 按尺寸档。
+        latent_image: imageNames.length ? ['5', 2] : ['6', 0],
+        seed,
+        steps: 20,
+        cfg: 3,
+        sampler_name: 'er_sde',
+        scheduler: 'beta',
+        denoise: 1,
+      },
+    },
+    8: { class_type: 'VAEDecode', inputs: { samples: ['7', 0], vae: ['4', 0] } },
+    9: { class_type: 'SaveImage', inputs: { images: ['8', 0], filename_prefix: 'opc/local' } },
+  };
+  if (!imageNames.length)
+    workflow[6] = {
+      class_type: 'EmptyLatentImage',
+      inputs: { width, height, batch_size: 1 },
+    };
+  imageNames.forEach((name, index) => {
+    const nodeId = String(10 + index);
+    workflow[nodeId] = { class_type: 'LoadImage', inputs: { image: name } };
+    workflow[5].inputs[`images.image_${index + 1}`] = [nodeId, 0];
+  });
+  return workflow;
+}
+
+export class LocalProviderError extends Error {
+  constructor(status, detail) {
+    super(detail);
+    this.status = status;
+    this.detail = detail;
+    this.source = 'local';
+  }
+}
+
+async function comfyFetch(base, path, options, timeoutMs) {
+  let response;
+  try {
+    response = await fetch(`${base}${path}`, {
+      ...options,
+      signal: options.signal
+        ? AbortSignal.any([options.signal, AbortSignal.timeout(timeoutMs)])
+        : AbortSignal.timeout(timeoutMs),
+    });
+  } catch (error) {
+    if (options.signal?.aborted) throw error;
+    // 连接被拒/超时/无路由 = 本地离线，明确报错不回落云端。
+    throw new LocalProviderError(503, `${LOCAL_OFFLINE_DETAIL}（${error?.cause?.code || error?.name || 'fetch failed'}）`);
+  }
+  return response;
+}
+
+export async function checkLocalOnline(base, timeoutMs = 4000) {
+  try {
+    const response = await fetch(`${base}/system_stats`, { signal: AbortSignal.timeout(timeoutMs) });
+    if (!response.ok) return { online: false };
+    const payload = await response.json().catch(() => null);
+    const device = payload?.devices?.[0];
+    return {
+      online: true,
+      device: device?.name || '',
+      vramFreeMb: device?.vram_free ? Math.round(device.vram_free / 1048576) : null,
+      vramTotalMb: device?.vram_total ? Math.round(device.vram_total / 1048576) : null,
+    };
+  } catch {
+    return { online: false };
+  }
+}
+
+// images: webp Buffer 数组（prepareReferences 输出）。返回 data URL。
+export async function callLocalComfy({ base, job, images, onStatus }) {
+  const signal = job.controller.signal;
+  const imageNames = [];
+  for (const [index, image] of images.entries()) {
+    const form = new FormData();
+    form.set('image', new Blob([image], { type: 'image/webp' }), `opc-${job.id}-${index + 1}.webp`);
+    form.set('overwrite', 'true');
+    const response = await comfyFetch(base, '/upload/image', { method: 'POST', body: form, signal }, 60_000);
+    const payload = await response.json().catch(() => null);
+    if (!response.ok || !payload?.name)
+      throw new LocalProviderError(response.status || 502,
+        `本地 ComfyUI 上传参考图失败 HTTP ${response.status}：${JSON.stringify(payload || {}).slice(0, 300)}`);
+    imageNames.push(payload.name);
+  }
+
+  const workflow = buildComfyWorkflow({ prompt: job.prompt, size: job.size, imageNames });
+  const submitted = await comfyFetch(base, '/prompt', {
+    method: 'POST',
+    signal,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prompt: workflow, client_id: 'opc-api' }),
+  }, 60_000);
+  const submitPayload = await submitted.json().catch(() => null);
+  if (!submitted.ok || !submitPayload?.prompt_id)
+    throw new LocalProviderError(submitted.status || 502,
+      `本地 ComfyUI 提交失败 HTTP ${submitted.status}：${JSON.stringify(submitPayload?.error || submitPayload || {}).slice(0, 400)}`);
+  const promptId = submitPayload.prompt_id;
+  onStatus?.('generating');
+
+  const deadline = Date.now() + 15 * 60 * 1000;
+  try {
+    while (Date.now() < deadline) {
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(resolve, 3000);
+        signal.addEventListener('abort', () => { clearTimeout(timer); reject(signal.reason); }, { once: true });
+      });
+      const response = await comfyFetch(base, `/history/${promptId}`, { signal }, 30_000);
+      const history = await response.json().catch(() => null);
+      const entry = history?.[promptId];
+      if (!entry) continue;
+      if (entry.status?.status_str === 'error') {
+        const messages = (entry.status.messages || [])
+          .filter(([kind]) => kind === 'execution_error')
+          .map(([, data]) => `${data?.node_type || ''}: ${data?.exception_message || ''}`)
+          .join('; ');
+        throw new LocalProviderError(502, `本地 ComfyUI 执行失败：${messages.slice(0, 400) || 'unknown error'}`);
+      }
+      const output = entry.outputs?.['9']?.images?.[0];
+      if (output) {
+        const params = new URLSearchParams({
+          filename: output.filename,
+          subfolder: output.subfolder || '',
+          type: output.type || 'output',
+        });
+        const imageResponse = await comfyFetch(base, `/view?${params}`, { signal }, 60_000);
+        if (!imageResponse.ok)
+          throw new LocalProviderError(imageResponse.status, `本地 ComfyUI 取图失败 HTTP ${imageResponse.status}`);
+        const bytes = Buffer.from(await imageResponse.arrayBuffer());
+        const mime = bytes[0] === 0x89 ? 'image/png' : bytes[0] === 0xff ? 'image/jpeg' : 'image/webp';
+        return `data:${mime};base64,${bytes.toString('base64')}`;
+      }
+    }
+    throw new LocalProviderError(504, '本地 ComfyUI 生成超时（15 分钟），未自动切换云端。');
+  } catch (error) {
+    if (signal.aborted) {
+      // 取消：通知 ComfyUI 中断当前执行并清队列中的本任务（尽力而为）。
+      void fetch(`${base}/interrupt`, { method: 'POST', signal: AbortSignal.timeout(5000) }).catch(() => undefined);
+      void fetch(`${base}/queue`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ delete: [promptId] }),
+        signal: AbortSignal.timeout(5000),
+      }).catch(() => undefined);
+    }
+    throw error;
+  }
+}

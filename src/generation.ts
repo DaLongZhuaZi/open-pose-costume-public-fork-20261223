@@ -20,7 +20,7 @@ export interface ImageConfig {
   quality: 'auto' | 'low' | 'medium' | 'high';
   rememberKey: boolean;
 }
-export type ImageService = 'site' | 'openwego' | 'atomflow';
+export type ImageService = 'site' | 'local' | 'openwego' | 'atomflow';
 export interface ImageConfigState {
   activeService: ImageService;
   configs: Record<ImageService, ImageConfig>;
@@ -55,11 +55,13 @@ const SETTINGS_KEY = 'opc-image-settings';
 const SESSION_KEY = 'opc-image-session-key';
 const SESSION_KEYS: Record<ImageService, string> = {
   site: 'opc-image-session-key-site',
+  local: 'opc-image-session-key-local',
   openwego: 'opc-image-session-key-openwego',
   atomflow: 'opc-image-session-key-atomflow',
 };
 export const SITE_TOKEN_KEY = 'opc-site-token';
 export const SITE_BASE_URL = 'https://opc-site.local';
+export const LOCAL_BASE_URL = 'https://opc-local.local';
 export function getSiteToken(): string {
   try { return localStorage.getItem(SITE_TOKEN_KEY) || ''; } catch { return ''; }
 }
@@ -120,10 +122,26 @@ export async function loginSite(password: string): Promise<string> {
   setSiteToken(payload.token);
   return payload.token;
 }
+// 本地 RTX3060 在线状态（经本站后端探测 tailnet ComfyUI）。
+export async function fetchLocalStatus(): Promise<{ online: boolean; device?: string }> {
+  const base = (import.meta.env.VITE_IMAGE_JOB_API_URL || '/api').replace(/\/+$/, '');
+  const token = getAuthToken();
+  const response = await fetch(`${base}/local-status`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response.json();
+}
 export const imageServicePresets = {
   site: {
     baseUrl: SITE_BASE_URL,
     model: 'nano-banana-3',
+    size: '1024x1536',
+    quality: 'auto',
+  },
+  local: {
+    baseUrl: LOCAL_BASE_URL,
+    model: 'qwen-image-2.1-Q4_K_M',
     size: '1024x1536',
     quality: 'auto',
   },
@@ -179,7 +197,10 @@ export function normalizeImageConfig(config: ImageConfig): ImageConfig {
   const endpoint = imageEndpoint(config.baseUrl);
   const apiKey = config.apiKey.trim();
   const model = config.model.trim();
-  if (!apiKey || !model || /[\r\n]/.test(config.apiKey)) throw Error('missingConfig');
+  // 本站/本地服务用站点登录 token 鉴权，apiKey 可为空。
+  const host = new URL(endpoint).hostname;
+  const keyOptional = host === 'opc-site.local' || host === 'opc-local.local';
+  if ((!apiKey && !keyOptional) || !model || /[\r\n]/.test(config.apiKey)) throw Error('missingConfig');
   if (
     !imageSizes.includes(config.size) ||
     !['auto', 'low', 'medium', 'high'].includes(config.quality)
@@ -197,6 +218,7 @@ export function imageServiceForConfig(config: ImageConfig): ImageService {
   try {
     const endpoint = imageEndpoint(config.baseUrl);
     if (new URL(endpoint).hostname === 'opc-site.local') return 'site';
+    if (new URL(endpoint).hostname === 'opc-local.local') return 'local';
     if (endpoint === 'https://openwego.com/v1/images/edits') return 'openwego';
     return 'atomflow';
   } catch {
@@ -253,13 +275,14 @@ export function loadImageConfigState(): ImageConfigState {
     const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null');
     if (saved?.version === 2 && saved.services && typeof saved.services === 'object') {
       const activeService: ImageService =
-        saved.activeService === 'atomflow' || saved.activeService === 'openwego'
+        saved.activeService === 'atomflow' || saved.activeService === 'openwego' || saved.activeService === 'local'
           ? saved.activeService
           : 'site';
       return {
         activeService,
         configs: {
           site: configFromStorage('site', saved.services.site),
+          local: configFromStorage('local', saved.services.local),
           openwego: configFromStorage('openwego', saved.services.openwego),
           atomflow: configFromStorage('atomflow', saved.services.atomflow),
         },
@@ -270,6 +293,7 @@ export function loadImageConfigState(): ImageConfigState {
         activeService: 'site',
         configs: {
           site: defaultConfigForService('site'),
+          local: defaultConfigForService('local'),
           openwego: defaultConfigForService('openwego'),
           atomflow: defaultConfigForService('atomflow'),
         },
@@ -279,6 +303,7 @@ export function loadImageConfigState(): ImageConfigState {
     const legacySessionKey = sessionStorage.getItem(SESSION_KEY) || '';
     const configs = {
       site: defaultConfigForService('site'),
+      local: defaultConfigForService('local'),
       openwego: defaultConfigForService('openwego'),
       atomflow: defaultConfigForService('atomflow'),
     };
@@ -289,6 +314,7 @@ export function loadImageConfigState(): ImageConfigState {
       activeService: 'site',
       configs: {
         site: defaultConfigForService('site'),
+        local: defaultConfigForService('local'),
         openwego: defaultConfigForService('openwego'),
         atomflow: defaultConfigForService('atomflow'),
       },
@@ -307,7 +333,7 @@ export function saveImageConfigState(
 ): ImageConfig {
   normalizeImageConfig(configs[activeService]);
   const normalized = Object.fromEntries(
-    (['site', 'openwego', 'atomflow'] as const).map((service) => {
+    (['site', 'local', 'openwego', 'atomflow'] as const).map((service) => {
       const apiKey = configs[service].apiKey.trim();
       const valid = normalizeImageConfig({
         ...configs[service],
@@ -317,13 +343,13 @@ export function saveImageConfigState(
     }),
   ) as Record<ImageService, ImageConfig>;
   const services = Object.fromEntries(
-    (['site', 'openwego', 'atomflow'] as const).map((service) => {
+    (['site', 'local', 'openwego', 'atomflow'] as const).map((service) => {
       const { apiKey, ...settings } = normalized[service];
       return [service, { ...settings, ...(settings.rememberKey && apiKey ? { apiKey } : {}) }];
     }),
   );
   localStorage.setItem(SETTINGS_KEY, JSON.stringify({ version: 2, activeService, services }));
-  for (const service of ['site', 'openwego', 'atomflow'] as const) {
+  for (const service of ['site', 'local', 'openwego', 'atomflow'] as const) {
     const config = normalized[service];
     if (config.rememberKey || !config.apiKey) sessionStorage.removeItem(SESSION_KEYS[service]);
     else sessionStorage.setItem(SESSION_KEYS[service], config.apiKey);
@@ -343,6 +369,7 @@ export function clearImageConfig() {
   localStorage.removeItem(SETTINGS_KEY);
   sessionStorage.removeItem(SESSION_KEY);
   sessionStorage.removeItem(SESSION_KEYS.site);
+  sessionStorage.removeItem(SESSION_KEYS.local);
   sessionStorage.removeItem(SESSION_KEYS.openwego);
   sessionStorage.removeItem(SESSION_KEYS.atomflow);
   setSiteToken('');
@@ -423,6 +450,7 @@ const UPSTREAM_LABELS: Record<string, string> = {
   flow2api: 'flow2api',
   atomflow: 'Atomflow',
   openwego: 'OpenWego',
+  local: '本地 RTX3060',
 };
 
 // 上游错误直接展示来源+状态+原文；本站错误标明本站。summary 为本地文案兜底。
@@ -558,8 +586,8 @@ export async function generateReferenceImage(
     for (const reference of references)
       if ('file' in reference) await validateReferenceFile(reference.file, reference.kind);
     const service = imageServiceForConfig(valid);
-    const siteToken = getAuthToken() || (service === 'site' ? valid.apiKey : '');
-    if (service === 'site' && (!jobApiUrl.trim() || !siteToken))
+    const siteToken = getAuthToken() || (service === 'site' || service === 'local' ? valid.apiKey : '');
+    if ((service === 'site' || service === 'local') && (!jobApiUrl.trim() || !siteToken))
       throw new ImageGenerationError('providerFailed', '请先在生图设置中登录本站后再生成。', 'site');
     if (service === 'atomflow' && jobApiUrl.trim() && atomflowRoute(imageEndpoint(valid.baseUrl)) && !siteToken)
       throw new ImageGenerationError('providerFailed', '请先在生图设置中登录本站后再生成。', 'site');
@@ -570,8 +598,8 @@ export async function generateReferenceImage(
       references,
       prompt,
       combined,
-      service === 'site'
-        ? { route: 'site', authToken: siteToken, onJobStatus: options.onJobStatus, category: options.category || 'studio' }
+      service === 'site' || service === 'local'
+        ? { route: service, authToken: siteToken, onJobStatus: options.onJobStatus, category: options.category || 'studio' }
         : { authToken: siteToken, providerKey: valid.apiKey, onJobStatus: options.onJobStatus, category: options.category || 'studio' },
     ).catch((error) => {
       if (combined.aborted) throw error;
@@ -592,6 +620,9 @@ export async function generateReferenceImage(
     });
     if (service === 'site' && !jobResult)
       throw new ImageGenerationError('providerFailed', '本站生图通道不可用，请稍后再试。', 'site');
+    // 本地手动选择后绝不回落云端：通道不可用就明确报错。
+    if (service === 'local' && !jobResult)
+      throw new ImageGenerationError('providerFailed', '本地 RTX3060 通道不可用，未自动切换云端。', 'local');
     if (jobResult)
       return imageResult(
         jobResult.startsWith('data:')

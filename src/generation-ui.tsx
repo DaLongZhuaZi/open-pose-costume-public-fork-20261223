@@ -31,6 +31,7 @@ import {
   loadImageConfigState,
   loginSite,
   verifySiteToken,
+  fetchLocalStatus,
   saveImageConfigState,
 } from './generation';
 import type { GenerationJob, ImageConfig, ImageService } from './generation';
@@ -202,6 +203,16 @@ export function ImageSettings({
   const [showGuide, setShowGuide] = useState(false);
   const [error, setError] = useState('');
   const [siteStats, setSiteStats] = useState<SiteStats | null>(null);
+  const [localOnline, setLocalOnline] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (service !== 'local') return;
+    let alive = true;
+    setLocalOnline(null);
+    void fetchLocalStatus()
+      .then((status) => { if (alive) setLocalOnline(status.online); })
+      .catch(() => { if (alive) setLocalOnline(false); });
+    return () => { alive = false; };
+  }, [service]);
   useEffect(() => {
     if (!siteLoggedIn) return;
     let alive = true;
@@ -250,7 +261,7 @@ export function ImageSettings({
           onSubmit={(event) => {
             event.preventDefault();
             try {
-              if (service === 'site' && !getAuthToken() && !draft.apiKey) {
+              if ((service === 'site' || service === 'local') && !getAuthToken() && !draft.apiKey) {
                 setError(t.siteCaveat);
                 return;
               }
@@ -287,6 +298,24 @@ export function ImageSettings({
                   <small className="service-positive">{t.siteBenefit}</small>
                   <small className="service-caveat">{t.siteCaveat}</small>
                   <small>{imageServicePresets.site.model}</small>
+                </span>
+              </label>
+              <label className={service === 'local' ? 'selected' : ''}>
+                <input
+                  type="radio"
+                  name="image-service"
+                  value="local"
+                  checked={service === 'local'}
+                  onChange={() => chooseService('local')}
+                />
+                <span className="image-service-copy">
+                  <span>
+                    <strong>{t.localTitle}</strong>
+                    <em>{t.localTag}</em>
+                  </span>
+                  <small className="service-positive">{t.localBenefit}</small>
+                  <small className="service-caveat">{t.localCaveat}</small>
+                  <small>{imageServicePresets.local.model}</small>
                 </span>
               </label>
               <label className={service === 'openwego' ? 'selected' : ''}>
@@ -337,6 +366,14 @@ export function ImageSettings({
               </label>
             </div>
           </fieldset>
+          {service === 'local' && (
+            <div className="api-key-field">
+              <small className="api-key-hint" role="status">
+                {localOnline === null ? t.localChecking : localOnline ? `● ${t.localOnline}` : `● ${t.localOffline}`}
+              </small>
+              <small className="api-key-hint">{siteLoggedIn ? t.siteLoggedIn : t.siteNotLoggedIn}</small>
+            </div>
+          )}
           {service === 'atomflow' && (
             <label className="image-base-url-field">
               {t.baseUrl}
@@ -454,7 +491,7 @@ export function ImageSettings({
               )}
             </div>
           )}
-          {service !== 'site' && (
+          {service !== 'site' && service !== 'local' && (
           <div className="api-key-field">
             <div className="api-key-label">
               <label htmlFor="image-api-key">{t.apiKeyRequired}</label>
@@ -500,7 +537,7 @@ export function ImageSettings({
             </small>
           </div>
           )}
-          {service !== 'site' && (
+          {service !== 'site' && service !== 'local' && (
           <label className="image-model-field">
             {t.model}
             <input
@@ -513,7 +550,7 @@ export function ImageSettings({
             <small>{t.modelHint}</small>
           </label>
           )}
-          {service !== 'site' && (service === 'atomflow' || draft.apiKey) && (
+          {service !== 'site' && service !== 'local' && (service === 'atomflow' || draft.apiKey) && (
             <label className="remember-key">
               <input
                 type="checkbox"
@@ -557,8 +594,8 @@ export function ImageSettings({
             </div>
           </details>
           <p className={`settings-note ${service === 'openwego' ? 'openwego-credit' : ''}`}>
-            {service === 'site' ? (
-              t.siteUsage
+            {service === 'site' || service === 'local' ? (
+              service === 'local' ? t.localCaveat : t.siteUsage
             ) : service === 'openwego' ? (
               <>
                 {t.openWegoUsage}
@@ -584,6 +621,11 @@ export function ImageSettings({
                     site: {
                       ...defaultImageConfig,
                       ...imageServicePresets.site,
+                      apiKey: '',
+                    },
+                    local: {
+                      ...defaultImageConfig,
+                      ...imageServicePresets.local,
                       apiKey: '',
                     },
                     openwego: { ...defaultImageConfig },
@@ -642,7 +684,7 @@ export function ImageSettings({
           </div>
           <p className="api-guide-intro">{guideIntro}</p>
           <ol className="api-guide-steps">
-            {apiGuideSteps[service === 'site' ? 'openwego' : service][lang].map((step: string, index: number) => (
+            {apiGuideSteps[service === 'site' || service === 'local' ? 'openwego' : service][lang].map((step: string, index: number) => (
               <li key={step}>
                 <span aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
                 <p>{step}</p>

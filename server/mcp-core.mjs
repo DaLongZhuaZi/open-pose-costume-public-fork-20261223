@@ -76,12 +76,13 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'generate_image',
-    description: '姿势+服饰+人物三参考生成人物图（本站 Gemini）。每类参考可为图库编号、本地图片路径（仅 stdio）、图片 URL 或 base64 对象；pose 与 costume 至少给一个。消耗 1 次每日额度（失败自动回补）。wait=true（默认）轮询到完成并返回图片；wait=false 立即返回 jobId 用 get_job 查。',
+    description: '姿势+服饰+人物三参考生成人物图（route=site 本站 Gemini / route=local 本地 RTX3060）。每类参考可为图库编号、本地图片路径（仅 stdio）、图片 URL 或 base64 对象；pose 与 costume 至少给一个。消耗 1 次每日额度（失败自动回补）。wait=true（默认）轮询到完成并返回图片；wait=false 立即返回 jobId 用 get_job 查。',
     inputSchema: {
       type: 'object',
       properties: {
         pose: refSchema, costume: refSchema, character: refSchema,
         prompt: { type: 'string', description: '补充描述，拼在默认组合提示词后' },
+        route: { type: 'string', enum: ['site', 'local'], description: '生成通道：site=本站 Gemini 云端（默认，计每日额度），local=本地 RTX3060 ComfyUI（不计额度、无云端拦截，需电脑开机，离线明确报错不回落云端，约数分钟）' },
         dimension: { type: 'string', enum: ['real', 'anime'], description: '画风强制二选一：real=三次元真人写实（默认），anime=二次元动画插画。最高优先级，优先于参考图画风' },
         size: { type: 'string', enum: ['1024x1024', '1024x1536', '1536x1024', '2048x2048', 'auto'], description: '默认 1024x1536' },
         wait: { type: 'boolean', description: '默认 true；false 立即返回 jobId' },
@@ -94,7 +95,7 @@ export const TOOL_DEFINITIONS = [
     description: '从一张穿搭图提取服饰素材（白底平铺、去人去背景）。image 为本地路径（仅 stdio）、URL 或 base64 对象。消耗 1 次每日额度。',
     inputSchema: {
       type: 'object', required: ['image'],
-      properties: { image: refSchema, save_to: { type: 'string', description: '仅 stdio：保存路径' } },
+      properties: { image: refSchema, route: { type: 'string', enum: ['site', 'local'], description: '生成通道：site=本站 Gemini 云端（默认，计每日额度），local=本地 RTX3060 ComfyUI（不计额度、无云端拦截，需电脑开机，离线明确报错不回落云端，约数分钟）' }, save_to: { type: 'string', description: '仅 stdio：保存路径' } },
     },
   },
   {
@@ -102,7 +103,7 @@ export const TOOL_DEFINITIONS = [
     description: '从一张人物图提取素体姿势参考（灰色人偶线稿、只留动作）。image 为本地路径（仅 stdio）、URL 或 base64 对象。消耗 1 次每日额度。',
     inputSchema: {
       type: 'object', required: ['image'],
-      properties: { image: refSchema, save_to: { type: 'string', description: '仅 stdio：保存路径' } },
+      properties: { image: refSchema, route: { type: 'string', enum: ['site', 'local'], description: '生成通道：site=本站 Gemini 云端（默认，计每日额度），local=本地 RTX3060 ComfyUI（不计额度、无云端拦截，需电脑开机，离线明确报错不回落云端，约数分钟）' }, save_to: { type: 'string', description: '仅 stdio：保存路径' } },
     },
   },
   {
@@ -338,10 +339,10 @@ export function createToolCaller({
     return { type: 'url', url: absolute(variant.original), kind: item.kind, id: variant.id };
   }
 
-  async function submitJob(refs, prompt, size = '1024x1536', category = 'mcp') {
+  async function submitJob(refs, prompt, size = '1024x1536', category = 'mcp', route = 'site') {
     const form = new FormData();
-    form.set('route', 'site');
-    form.set('model', 'nano-banana-3');
+    form.set('route', route === 'local' ? 'local' : 'site');
+    form.set('model', route === 'local' ? 'qwen-image-2.1-Q4_K_M' : 'nano-banana-3');
     form.set('prompt', prompt);
     form.set('size', size);
     form.set('quality', 'auto');
@@ -453,11 +454,11 @@ export function createToolCaller({
     return { content, isError: job.status === 'failed' };
   }
 
-  async function runGeneration(refs, prompt, { size, wait = true, saveTo, category } = {}) {
-    const submitted = await submitJob(refs, prompt, size, category);
+  async function runGeneration(refs, prompt, { size, wait = true, saveTo, category, route } = {}) {
+    const submitted = await submitJob(refs, prompt, size, category, route);
     if (!wait)
       return { content: [{ type: 'text', text: JSON.stringify({ jobId: submitted.jobId, status: 'queued', remaining: submitted.remaining }, null, 2) }] };
-    const job = await pollJob(submitted.jobId);
+    const job = await pollJob(submitted.jobId, route === 'local' ? 900_000 : 280_000);
     return jobResultContent({ ...job, jobId: submitted.jobId }, saveTo);
   }
 
@@ -490,20 +491,20 @@ export function createToolCaller({
       }
       if (!refs.length) throw new ToolError('至少提供 pose、costume、character 中的一个参考。');
       return runGeneration(refs, composePrompt(refs, args.prompt || '', args.dimension === 'anime' ? 'anime' : 'real'), {
-        size: args.size || '1024x1536', wait: args.wait !== false, saveTo: args.save_to,
+        size: args.size || '1024x1536', wait: args.wait !== false, saveTo: args.save_to, route: args.route,
       });
     },
 
     async extract_costume(args = {}) {
       const ref = await resolveReference('costume', args.image);
       if (!ref) throw new ToolError('缺少 image。');
-      return runGeneration([ref], COSTUME_EXTRACTION_PROMPT, { size: '1024x1536', saveTo: args.save_to, category: 'costume-extract' });
+      return runGeneration([ref], COSTUME_EXTRACTION_PROMPT, { size: '1024x1536', saveTo: args.save_to, category: 'costume-extract', route: args.route });
     },
 
     async extract_pose(args = {}) {
       const ref = await resolveReference('pose', args.image);
       if (!ref) throw new ToolError('缺少 image。');
-      return runGeneration([ref], POSE_EXTRACTION_PROMPT, { size: '1024x1536', saveTo: args.save_to, category: 'pose-extract' });
+      return runGeneration([ref], POSE_EXTRACTION_PROMPT, { size: '1024x1536', saveTo: args.save_to, category: 'pose-extract', route: args.route });
     },
 
     async get_job(args = {}) {

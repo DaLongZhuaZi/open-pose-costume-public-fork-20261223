@@ -27,6 +27,7 @@ import {
 import { createToolCaller, handleMcpMessage } from './mcp-core.mjs';
 import { sanitizeUpstreamDetail, upstreamErrorDetail } from './upstream-error.mjs';
 import { createSiteGate, GateError, isCaptchaQueueTimeout } from './site-gate.mjs';
+import { callLocalComfy, checkLocalOnline, LocalProviderError, LOCAL_MODEL } from './local-provider.mjs';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
@@ -42,6 +43,9 @@ const CONCURRENCY = Number(process.env.JOB_CONCURRENCY || 2);
 const SITE_QUEUE_TIMEOUT_MS = Number(process.env.OPC_SITE_QUEUE_TIMEOUT_MS || 10 * 60 * 1000);
 const CAPTCHA_RETRY_DELAY_MS = Number(process.env.OPC_CAPTCHA_RETRY_DELAY_MS || 5_000);
 const siteGate = createSiteGate({ maxConcurrent: 1, queueTimeoutMs: SITE_QUEUE_TIMEOUT_MS });
+// 本地 RTX3060 6GB 显存：route=local 同样串行，防并发 OOM；排队超时 30 分钟。
+const localGate = createSiteGate({ maxConcurrent: 1, queueTimeoutMs: 30 * 60 * 1000 });
+const COMFYUI_BASE = (process.env.OPC_COMFYUI_BASE_URL || 'http://100.79.178.18:8188').replace(/\/+$/, '');
 const JOB_TTL_MS = Number(process.env.JOB_TTL_MS || 60 * 60 * 1000);
 const RETRY_STATUSES = new Set([502, 503, 524]);
 const UPSTREAMS = {
@@ -164,7 +168,7 @@ function jobPayload(job) {
     updatedAt: new Date(job.updatedAt).toISOString(),
   };
   if (job.status === 'queued') {
-    const gatePosition = siteGate.position(job.controller.signal);
+    const gatePosition = (job.route === 'local' ? localGate : siteGate).position(job.controller.signal);
     const queueIndex = queue.indexOf(job);
     payload.queuePosition = gatePosition || (queueIndex >= 0 ? queueIndex + 1 : 1);
   }
@@ -303,6 +307,20 @@ async function callSiteProvider(job, images) {
 
 async function callProvider(job, images) {
   if (job.route === 'site') return callSiteProvider(job, images);
+  if (job.route === 'local') {
+    job.attempt = 1;
+    job.status = 'generating';
+    job.updatedAt = Date.now();
+    persistStatus(job, 'generating');
+    try {
+      return await callLocalComfy({ base: COMFYUI_BASE, job, images });
+    } catch (error) {
+      if (job.controller.signal.aborted) throw error;
+      if (error instanceof LocalProviderError)
+        throw new ApiError(error.status, 'provider_failed', error.detail, 'local');
+      throw error;
+    }
+  }
   const upstream = UPSTREAMS[job.route];
   for (let attempt = 1; attempt <= 3; attempt++) {
     job.attempt = attempt;
@@ -358,13 +376,13 @@ async function runJob(job) {
     job.updatedAt = Date.now();
     persistStatus(job, 'generating');
     const images = await prepareReferences(job);
-    if (job.route === 'site') {
-      // 上游串行闸门：等待期间状态 queued（前端显示排队中），可取消、排队超时 10 分钟。
+    if (job.route === 'site' || job.route === 'local') {
+      // 上游串行闸门：等待期间状态 queued（前端显示排队中），可取消。
       job.status = 'queued';
       job.updatedAt = Date.now();
       persistStatus(job, 'queued');
       try {
-        releaseSiteGate = await siteGate.acquire(job.controller.signal);
+        releaseSiteGate = await (job.route === 'local' ? localGate : siteGate).acquire(job.controller.signal);
       } catch (error) {
         if (error instanceof GateError && error.code === 'queue_timeout')
           throw new ApiError(503, 'queue_timeout', '排队等待超时，请稍后重试。');
@@ -403,7 +421,7 @@ async function runJob(job) {
     });
     job.updatedAt = Date.now();
     if (releaseSiteGate) releaseSiteGate();
-    if (job.route !== 'site') activeAtomflow--;
+    if (job.route !== 'site' && job.route !== 'local') activeAtomflow--;
     activeJobs--;
     drainQueue();
   }
@@ -415,10 +433,10 @@ function drainQueue() {
   for (let index = 0; index < queue.length;) {
     const job = queue[index];
     if (!job || job.controller.signal.aborted) { queue.splice(index, 1); continue; }
-    if (job.route !== 'site' && activeAtomflow >= CONCURRENCY) { index++; continue; }
+    if (job.route !== 'site' && job.route !== 'local' && activeAtomflow >= CONCURRENCY) { index++; continue; }
     queue.splice(index, 1);
     activeJobs++;
-    if (job.route !== 'site') activeAtomflow++;
+    if (job.route !== 'site' && job.route !== 'local') activeAtomflow++;
     void runJob(job);
   }
 }
@@ -488,9 +506,9 @@ async function submitJob(request, response) {
     throw new ApiError(400, 'invalid_multipart');
   });
   const route = textField(form, 'route', 10);
-  if (route !== 'site' && !(route in UPSTREAMS)) throw new ApiError(400, 'invalid_route');
+  if (route !== 'site' && route !== 'local' && !(route in UPSTREAMS)) throw new ApiError(400, 'invalid_route');
   const providerKey = String(request.headers['x-provider-key'] || '');
-  if (route !== 'site' && !/^[^\r\n]{1,8192}$/.test(providerKey))
+  if (route !== 'site' && route !== 'local' && !/^[^\r\n]{1,8192}$/.test(providerKey))
     throw new ApiError(401, 'missing_provider_key', '请填写该服务的 API Key。');
   const model = textField(form, 'model', 100);
   const prompt = textField(form, 'prompt', 20_000);
@@ -544,7 +562,7 @@ async function submitJob(request, response) {
     attempt: 0,
     createdAt: now,
     updatedAt: now,
-    apiKey: route === 'site' ? '' : providerKey,
+    apiKey: route === 'site' || route === 'local' ? '' : providerKey,
     route,
     model,
     prompt,
@@ -556,7 +574,7 @@ async function submitJob(request, response) {
   if (route === 'site' && store.remaining() <= 0)
     throw new ApiError(429, 'daily_limit_reached', `今日本站生成额度已用完（每日 ${store.dailyLimit} 次），请明天再试或切换 OpenWego 免费生成。`);
   store.insert({
-    id, route, model: route === 'site' ? siteModel() : model, prompt, size, quality, category,
+    id, route, model: route === 'site' ? siteModel() : route === 'local' ? LOCAL_MODEL : model, prompt, size, quality, category,
     refs: references.map((r) => ({ kind: r.kind, id: r.id || '', type: r.type })),
     createdAt: now,
   });
@@ -980,6 +998,10 @@ const server = createServer(async (request, response) => {
       return await login(request, response);
     if (request.method === 'POST' && url.pathname === '/api/jobs')
       return await submitJob(request, response);
+    if (request.method === 'GET' && url.pathname === '/api/local-status') {
+      requireSiteAuth(request);
+      return json(response, 200, await checkLocalOnline(COMFYUI_BASE));
+    }
     if (request.method === 'GET' && url.pathname === '/api/stats') {
       requireSiteAuth(request);
       return json(response, 200, store.stats());
