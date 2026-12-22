@@ -100,7 +100,12 @@ export interface FusionItem {
   thumbnail: string;
   reference?: Reference;
   file?: File;
+  // 部分融合时从这张图取用的部分（如上衣/裙摆图案），留空表示整件取用。
+  part?: string;
 }
+
+// 融合模式：set=套装陈列（单品各出现一次），partial=部分融合（取指定部分融合成新款）。
+export type FusionMode = 'set' | 'partial';
 
 export const FUSION_MIN = 2;
 export const FUSION_MAX = 8;
@@ -118,12 +123,43 @@ export function fusionMove(list: FusionItem[], id: string, delta: -1 | 1): Fusio
   [copy[index], copy[next]] = [copy[next], copy[index]];
   return copy;
 }
-export const fusionReady = (list: FusionItem[]) => list.length >= FUSION_MIN && list.length <= FUSION_MAX;
+export const fusionSetPart = (list: FusionItem[], id: string, part: string) =>
+  list.map((item) => (item.id === id ? { ...item, part } : item));
+export const fusionHasPart = (list: FusionItem[]) =>
+  list.some((item) => (item.part || '').trim().length > 0);
+// 部分融合至少一件填了取用部分，或补充描述说明了融合方式，才可提交。
+export function fusionReady(list: FusionItem[], mode: FusionMode = 'set', supplement = ''): boolean {
+  if (list.length < FUSION_MIN || list.length > FUSION_MAX) return false;
+  if (mode === 'partial') return fusionHasPart(list) || supplement.trim().length > 0;
+  return true;
+}
 
-// 融合提示词：多单品组合成完整套装平铺图，不加人物。
-export function fusionPrompt(items: FusionItem[], supplement: string, lang: Lang): string {
-  const names = items.map((item, index) => `${index + 1}. ${item.title}`).join('\n');
+// 融合提示词：set=多单品组合成完整套装平铺图；partial=只取每图指定部分融合成新款。不加人物。
+export function fusionPrompt(
+  items: FusionItem[], supplement: string, lang: Lang, mode: FusionMode = 'set',
+): string {
   const extra = supplement.trim();
+  if (mode === 'partial') {
+    if (lang === 'zh') {
+      const lines = items.map((item, index) => {
+        const part = (item.part || '').trim();
+        return `图${index + 1}（${item.title}）：${part ? `只取「${part}」` : '整件取用'}`;
+      }).join('\n');
+      return `把所附 ${items.length} 张参考图中指定的部分取出来，融合成一件/一套全新的服装，生成一张新款服装参考图。
+取用清单（与参考图顺序严格对应）：
+${lines}
+要求：每张图只取清单指定的部分，忽略该图其余的服装、人物、脸、头发、皮肤、背景与配饰，未指定的部分一律不要带入结果。把取用的部分组合成结构连贯的一件/一套新服装：上下衔接与接缝自然、比例协调、像同一件成衣，不要简单并排陈列、不要拼贴感。保留各取用部分原有的款式、颜色、材质、图案与细节，不要改色、不要臆造未指定的单品。白底平铺或隐形人台展示，完整入画留边距、不裁断。不出现人物、脸、头发、皮肤或人体。${extra ? `补充要求：${extra}。` : ''}无文字、无标签、无边框。`;
+    }
+    const lines = items.map((item, index) => {
+      const part = (item.part || '').trim();
+      return `Image ${index + 1} (${item.title}): ${part ? `take ONLY "${part}"` : 'take the whole item'}`;
+    }).join('\n');
+    return `Take the specified parts from the ${items.length} attached reference images and fuse them into one brand-new garment/outfit, generating a single new-design reference image.
+Parts list (strictly matching reference order):
+${lines}
+Requirements: from each image take ONLY the specified part; ignore all other garments, the person, face, hair, skin, background and accessories in that image — nothing unspecified may appear in the result. Combine the taken parts into one structurally coherent new garment/outfit with natural joins and seams and balanced proportions, like a single finished piece — not a side-by-side display, no collage look. Preserve each taken part's original design, colors, materials, patterns and details; do not recolor or invent unspecified items. White-background flat lay or invisible-body display, fully in frame with margin, nothing cropped. No person, face, hair, skin or human figure.${extra ? ` Extra: ${extra}.` : ''} No text, labels or borders.`;
+  }
+  const names = items.map((item, index) => `${index + 1}. ${item.title}`).join('\n');
   if (lang === 'zh')
     return `把所附 ${items.length} 张参考图中的服装单品组合成一套完整穿搭套装，生成一张套装参考图。
 单品清单（与参考图顺序对应）：

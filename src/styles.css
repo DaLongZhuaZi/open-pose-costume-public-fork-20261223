@@ -5608,3 +5608,12 @@ dialog::backdrop {
   .mobile-bottom-nav { padding-left: 2px; padding-right: 2px; }
   .mobile-bottom-nav > button { font-size: 9px; gap: 3px; padding: 0 1px; }
 }
+.workshop-fusion-mode-tabs { margin-bottom: 8px; }
+.workshop-part-field { display: flex; align-items: center; gap: 7px; flex: 1 1 220px; min-width: 0; font-size: 12.5px; color: var(--muted); }
+.workshop-part-field span { flex: none; }
+.workshop-part-field input { flex: 1; min-width: 0; padding: 7px 9px; border: 1px solid var(--line, #e3e6ee); border-radius: 8px; background: #fff; color: inherit; font: inherit; font-size: 13px; }
+.workshop-fusion-list li { flex-wrap: wrap; }
+@media (max-width: 640px) {
+  .workshop-fusion-title { flex: 1 1 120px; }
+  .workshop-part-field { order: 5; flex: 1 1 100%; }
+}

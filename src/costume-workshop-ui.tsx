@@ -49,11 +49,12 @@ import {
   fusionPrompt,
   fusionReady,
   fusionRemove,
+  fusionSetPart,
   pendingComponents,
   selectedComponentCount,
   unsavedComponents,
 } from './costume-workshop';
-import type { CostumeComponent, FusionItem } from './costume-workshop';
+import type { CostumeComponent, FusionItem, FusionMode } from './costume-workshop';
 import type { Lang, Reference } from './types';
 
 const copy = {
@@ -110,6 +111,18 @@ const copy = {
     fuseQuota: '融合消耗 1 次每日额度，失败自动回补。',
     fusionTitle: '我的套装',
     fusionResult: '套装结果',
+    fusionModeSet: '套装陈列',
+    fusionModePartial: '融合成新款',
+    fusionModeSetHint: '所有单品各出现一次，整齐陈列成一套穿搭。',
+    fusionModePartialHint: '每张图只取你填写的部分（如图1上衣+图2裙子），其余忽略，融合成一件/一套新服装；留空表示整件取用。',
+    partLabel: '取用部分',
+    partPlaceholder: '如：上衣 / 裙子 / 袖子 / 领口，留空整件',
+    partialNeedPart: '至少给一张图填写取用部分，或在补充描述里说明融合方式。',
+    partialSupplement: '补充描述（可选，如融合成连衣裙、风格季节）',
+    partialSupplementPlaceholder: '例如：融合成一件连衣裙，腰线衔接自然',
+    fusePartialRun: '融合成新款',
+    partialTitle: '我的新款',
+    partialResult: '新款结果',
     moveUp: '上移',
     moveDown: '下移',
     remove: '移除',
@@ -169,6 +182,18 @@ const copy = {
     fuseQuota: 'Fusion uses 1 daily credit, refunded on failure.',
     fusionTitle: 'My outfit set',
     fusionResult: 'Outfit result',
+    fusionModeSet: 'Outfit set',
+    fusionModePartial: 'Fuse into new design',
+    fusionModeSetHint: 'Every item appears once, arranged as one outfit.',
+    fusionModePartialHint: 'Take only the part you name from each image (e.g. top from image 1 + skirt from image 2), ignore the rest, and fuse into a new garment. Empty means take the whole item.',
+    partLabel: 'Take part',
+    partPlaceholder: 'e.g. top / skirt / sleeves / collar; empty = whole',
+    partialNeedPart: 'Name a part for at least one image, or describe the fusion in the extra description.',
+    partialSupplement: 'Extra description (optional, e.g. fuse into a dress)',
+    partialSupplementPlaceholder: 'e.g. fuse into one dress with a natural waist join',
+    fusePartialRun: 'Fuse into new design',
+    partialTitle: 'My new design',
+    partialResult: 'New design result',
     moveUp: 'Move up',
     moveDown: 'Move down',
     remove: 'Remove',
@@ -296,6 +321,8 @@ export function CostumeWorkshopPage({
   const [saveAllBusy, setSaveAllBusy] = useState(false);
   // 融合状态
   const [fusionItems, setFusionItems] = useState<FusionItem[]>([]);
+  const [fusionMode, setFusionMode] = useState<FusionMode>('set');
+  const [fusionResultMode, setFusionResultMode] = useState<FusionMode>('set');
   const [supplement, setSupplement] = useState('');
   const [fusionStatus, setFusionStatus] = useState<'idle' | 'running' | 'success' | 'error'>('idle');
   const [fusionPhase, setFusionPhase] = useState('');
@@ -569,7 +596,7 @@ export function CostumeWorkshopPage({
   }
 
   async function runFusion() {
-    if (!fusionReady(fusionItems) || fusionStatus === 'running' || !requireLogin()) return;
+    if (!fusionReady(fusionItems, fusionMode, supplement) || fusionStatus === 'running' || !requireLogin()) return;
     try {
       normalizeImageConfig(config);
     } catch {
@@ -585,6 +612,9 @@ export function CostumeWorkshopPage({
     setFusionPhase('');
     setFusionError('');
     setFusionSavedId('');
+    setFusionResultMode(fusionMode);
+    if (fusionTitle === t.fusionTitle || fusionTitle === t.partialTitle)
+      setFusionTitle(fusionMode === 'partial' ? t.partialTitle : t.fusionTitle);
     try {
       const references: ImageReference[] = fusionItems.map((item) =>
         item.file
@@ -609,7 +639,7 @@ export function CostumeWorkshopPage({
       const source = await generateReferenceImage(
         { ...config, size: '1024x1536' },
         references,
-        fusionPrompt(fusionItems, supplement, lang),
+        fusionPrompt(fusionItems, supplement, lang, fusionMode),
         controller.signal,
         fetch,
         { onJobStatus: (phase) => { if (id === runId.current) setFusionPhase(phase); } },
@@ -637,8 +667,16 @@ export function CostumeWorkshopPage({
         file: fusionFile,
         kind: 'costume',
         title: fusionTitle.trim() || t.fusionTitle,
-        keywords: [...fusionItems.map((item) => item.title), lang === 'zh' ? '套装 服装融合' : 'outfit set fused'].join(' '),
-        tags: [lang === 'zh' ? '套装' : 'outfit-set', lang === 'zh' ? '服装融合' : 'fused'],
+        keywords: [
+          ...fusionItems.map((item) => item.title),
+          ...(fusionResultMode === 'partial'
+            ? [...fusionItems.map((item) => (item.part || '').trim()).filter(Boolean),
+               lang === 'zh' ? '新款 部分融合' : 'new design partial fusion']
+            : [lang === 'zh' ? '套装 服装融合' : 'outfit set fused']),
+        ].join(' '),
+        tags: fusionResultMode === 'partial'
+          ? [lang === 'zh' ? '新款' : 'new-design', lang === 'zh' ? '部分融合' : 'partial-fusion']
+          : [lang === 'zh' ? '套装' : 'outfit-set', lang === 'zh' ? '服装融合' : 'fused'],
       });
       setFusionSavedId(asset.id);
       onSaved();
@@ -851,6 +889,21 @@ export function CostumeWorkshopPage({
 
       {mode === 'fuse' && (
         <div>
+          <div className="workshop-mode-tabs workshop-fusion-mode-tabs" role="tablist" aria-label={t.fuse}>
+            <button
+              type="button" role="tab" aria-selected={fusionMode === 'set'}
+              className={fusionMode === 'set' ? 'active' : ''}
+              disabled={fusionStatus === 'running'}
+              onClick={() => setFusionMode('set')}
+            >{t.fusionModeSet}</button>
+            <button
+              type="button" role="tab" aria-selected={fusionMode === 'partial'}
+              className={fusionMode === 'partial' ? 'active' : ''}
+              disabled={fusionStatus === 'running'}
+              onClick={() => setFusionMode('partial')}
+            >{t.fusionModePartial}</button>
+          </div>
+          <p className="analyze-quota">{fusionMode === 'partial' ? t.fusionModePartialHint : t.fusionModeSetHint}</p>
           <h3 className="workshop-subtitle">{t.fusionPick}</h3>
           <LibraryPicker
             lang={lang}
@@ -880,6 +933,17 @@ export function CostumeWorkshopPage({
                 <li key={item.id}>
                   <img src={item.thumbnail} alt={item.title} />
                   <span className="workshop-fusion-title">{index + 1}. {item.title}</span>
+                  {fusionMode === 'partial' && (
+                    <label className="workshop-part-field">
+                      <span>{t.partLabel}</span>
+                      <input
+                        value={item.part || ''}
+                        placeholder={t.partPlaceholder}
+                        disabled={fusionStatus === 'running'}
+                        onChange={(e) => setFusionItems((old) => fusionSetPart(old, item.id, e.target.value))}
+                      />
+                    </label>
+                  )}
                   <button type="button" className="workshop-icon-button" aria-label={t.moveUp} disabled={index === 0} onClick={() => setFusionItems((old) => fusionMove(old, item.id, -1))}>
                     <ArrowUp size={14} />
                   </button>
@@ -894,10 +958,10 @@ export function CostumeWorkshopPage({
             </ol>
           )}
           <label className="analyze-title-field workshop-supplement">
-            <span>{t.supplement}</span>
+            <span>{fusionMode === 'partial' ? t.partialSupplement : t.supplement}</span>
             <input
               value={supplement}
-              placeholder={t.supplementPlaceholder}
+              placeholder={fusionMode === 'partial' ? t.partialSupplementPlaceholder : t.supplementPlaceholder}
               onChange={(e) => setSupplement(e.target.value)}
             />
           </label>
@@ -905,24 +969,30 @@ export function CostumeWorkshopPage({
             <button
               type="button"
               className="primary-button"
-              disabled={!fusionReady(fusionItems) || fusionStatus === 'running'}
+              disabled={!fusionReady(fusionItems, fusionMode, supplement) || fusionStatus === 'running'}
               onClick={() => void runFusion()}
             >
               {fusionStatus === 'running' ? <LoaderCircle size={16} className="spinner" /> : <Sparkles size={16} />}
               {fusionStatus === 'running'
                 ? `${fusionPhase === 'queued' ? t.queued : t.fusing}`
-                : fusionStatus === 'success' || fusionStatus === 'error' ? t.fuseAgain : t.fuseRun}
+                : fusionStatus === 'success' || fusionStatus === 'error'
+                  ? t.fuseAgain
+                  : fusionMode === 'partial' ? t.fusePartialRun : t.fuseRun}
             </button>
             <p className="analyze-quota">{t.fuseQuota}</p>
           </div>
+          {fusionMode === 'partial' && fusionItems.length >= FUSION_MIN
+            && !fusionReady(fusionItems, fusionMode, supplement) && (
+            <p className="analyze-quota" role="status">{t.partialNeedPart}</p>
+          )}
           {fusionStatus === 'error' && (
             <p className="studio-inline-error analyze-error" role="alert">{fusionError}</p>
           )}
           {(fusionPreview || fusionStatus === 'running') && (
-            <article className="analyze-card workshop-fusion-result" aria-label={t.fusionResult}>
+            <article className="analyze-card workshop-fusion-result" aria-label={fusionResultMode === 'partial' ? t.partialResult : t.fusionResult}>
               <header>
                 <Layers size={18} />
-                <strong>{t.fusionResult}</strong>
+                <strong>{fusionResultMode === 'partial' ? t.partialResult : t.fusionResult}</strong>
                 <span className={`analyze-status analyze-status-${fusionStatus}`}>
                   {fusionStatus === 'running' ? t.fusing : fusionStatus === 'success' ? t.done : t.failed}
                 </span>

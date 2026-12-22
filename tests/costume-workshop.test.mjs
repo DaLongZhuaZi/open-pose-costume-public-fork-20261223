@@ -85,3 +85,35 @@ test('workshop copy quota and bottom nav has five items including workshop', () 
   const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
   assert.match(css, /\.mobile-bottom-nav \{ grid-template-columns: repeat\(5, minmax\(0, 1fr\)\); \}/);
 });
+
+test('partial fusion: part list logic, ready gate, prompt takes only named parts', () => {
+  let list = [
+    { id: 'a', title: '白上衣粉裙套装', thumbnail: '' },
+    { id: 'b', title: '蓝裙套装', thumbnail: '' },
+  ];
+  // 部分融合：没填取用部分且无补充描述不可提交；补充描述说明也可提交
+  assert.equal(workshop.fusionReady(list, 'partial'), false);
+  assert.equal(workshop.fusionReady(list, 'partial', '取图1上衣图2裙子'), true);
+  assert.equal(workshop.fusionReady(list, 'set'), true);
+  list = workshop.fusionSetPart(list, 'a', '上衣');
+  list = workshop.fusionSetPart(list, 'b', '裙子');
+  assert.equal(workshop.fusionHasPart(list), true);
+  assert.equal(workshop.fusionReady(list, 'partial'), true);
+  assert.equal(workshop.fusionReady(list.slice(0, 1), 'partial'), false);
+  const zh = workshop.fusionPrompt(list, '融合成连衣裙', 'zh', 'partial');
+  assert.match(zh, /图1（白上衣粉裙套装）：只取「上衣」/);
+  assert.match(zh, /图2（蓝裙套装）：只取「裙子」/);
+  assert.match(zh, /未指定的部分一律不要带入/);
+  assert.match(zh, /融合成连衣裙/);
+  assert.doesNotMatch(zh, /不要把多件融成一件/);
+  // 留空整件取用
+  const whole = workshop.fusionPrompt([{ ...list[0], part: '' }, list[1]], '', 'zh', 'partial');
+  assert.match(whole, /图1（白上衣粉裙套装）：整件取用/);
+  const en = workshop.fusionPrompt(list, '', 'en', 'partial');
+  assert.match(en, /Image 1 \(白上衣粉裙套装\): take ONLY "上衣"/);
+  assert.match(en, /nothing unspecified may appear/);
+  // 套装陈列提示词不变
+  assert.match(workshop.fusionPrompt(list, '', 'zh', 'set'), /不要把多件融成一件/);
+  assert.match(workshopCopy.zh.fusionModePartial, /融合成新款/);
+  assert.match(workshopCopy.en.partLabel, /Take part/);
+});
