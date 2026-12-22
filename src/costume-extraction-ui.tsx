@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Check, ImagePlus, LoaderCircle, Shirt, Sparkles, X } from 'lucide-react';
+import { ArrowRight, Check, ImagePlus, LoaderCircle, PersonStanding, Shirt, Sparkles, X } from 'lucide-react';
 import { Modal } from './ui';
 import { studioCopy } from './studio-copy';
 import { generationCopy } from './generation-copy';
@@ -17,8 +17,9 @@ function useFilePreview(file: File | null) {
   return preview;
 }
 
-export function CostumeExtractionDialog({
+export function ExtractionDialog({
   lang,
+  kind = 'costume',
   file,
   result,
   loading,
@@ -30,6 +31,7 @@ export function CostumeExtractionDialog({
   onClose,
 }: {
   lang: Lang;
+  kind?: 'costume' | 'pose';
   file: File | null;
   result: File | null;
   loading: boolean;
@@ -41,13 +43,43 @@ export function CostumeExtractionDialog({
   onClose: () => void;
 }) {
   const t = studioCopy[lang];
+  const c =
+    kind === 'pose'
+      ? {
+          title: t.poseUploadTitle,
+          intro: t.poseExtractionIntro,
+          choose: t.choosePoseExtractionInput,
+          empty: t.poseExtractionEmpty,
+          ready: t.poseExtractionReady,
+          confirm: t.confirmPose,
+          extracting: t.extractingPose,
+          hint: t.poseExtractionHint,
+          extract: t.extractPose,
+          retry: t.retryPoseExtraction,
+          useOriginal: t.useOriginalPose,
+          Icon: PersonStanding,
+        }
+      : {
+          title: t.costumeUploadTitle,
+          intro: t.extractionIntro,
+          choose: t.chooseExtractionInput,
+          empty: t.extractionEmpty,
+          ready: t.extractionReady,
+          confirm: t.confirmCostume,
+          extracting: t.extractingCostume,
+          hint: t.costumeExtractionHint,
+          extract: t.extractCostume,
+          retry: t.retryExtraction,
+          useOriginal: t.useOriginalCostume,
+          Icon: Shirt,
+        };
   const original = useFilePreview(file);
   const extracted = useFilePreview(result);
   const input = useRef<HTMLInputElement>(null);
   return (
-    <Modal label={t.costumeUploadTitle} className="costume-extraction-modal" onClose={onClose}>
+    <Modal label={c.title} className="costume-extraction-modal" onClose={onClose}>
       <div className="panel-heading">
-        <h2>{t.costumeUploadTitle}</h2>
+        <h2>{c.title}</h2>
         <button
           type="button"
           className="icon-button"
@@ -57,14 +89,14 @@ export function CostumeExtractionDialog({
           <X size={20} />
         </button>
       </div>
-      <p className="costume-extraction-intro">{t.extractionIntro}</p>
+      <p className="costume-extraction-intro">{c.intro}</p>
       <div className="costume-extraction-grid">
         <section>
           <h3>{t.extractionInput}</h3>
           <button
             type="button"
             className="costume-extraction-preview costume-extraction-input"
-            aria-label={file ? t.replaceExtractionInput : t.chooseExtractionInput}
+            aria-label={file ? t.replaceExtractionInput : c.choose}
             disabled={loading}
             onClick={() => input.current?.click()}
             onDragOver={(event) => {
@@ -92,7 +124,7 @@ export function CostumeExtractionDialog({
             ) : (
               <div className="costume-extraction-empty">
                 <ImagePlus size={34} strokeWidth={1.3} />
-                <p>{t.chooseExtractionInput}</p>
+                <p>{c.choose}</p>
                 <small>{t.extractionInputHint}</small>
               </div>
             )}
@@ -119,12 +151,12 @@ export function CostumeExtractionDialog({
           >
             {loading ? <LoaderCircle size={16} className="spinner" /> : <Sparkles size={16} />}
             {loading
-              ? t.extractingCostume
+              ? c.extracting
               : error
-                ? t.retryExtraction
+                ? c.retry
                 : result
                   ? t.extractAgain
-                  : t.extractCostume}
+                  : c.extract}
             {!loading && <ArrowRight size={15} />}
           </button>
         </div>
@@ -138,9 +170,9 @@ export function CostumeExtractionDialog({
                 {loading ? (
                   <LoaderCircle size={28} className="spinner" />
                 ) : (
-                  <Shirt size={34} strokeWidth={1.3} />
+                  <c.Icon size={34} strokeWidth={1.3} />
                 )}
-                <p>{loading ? t.extractingCostume : t.extractionEmpty}</p>
+                <p>{loading ? c.extracting : c.empty}</p>
               </div>
             )}
           </div>
@@ -154,13 +186,13 @@ export function CostumeExtractionDialog({
       {result && !loading && (
         <p className="costume-extraction-success" role="status">
           <Check size={15} />
-          {t.extractionReady}
+          {c.ready}
         </p>
       )}
-      <p className="costume-extraction-note">{t.costumeExtractionHint}</p>
+      <p className="costume-extraction-note">{c.hint}</p>
       <div className="costume-extraction-footer">
         <button type="button" className="secondary-button" disabled={!file || loading} onClick={onUseOriginal}>
-          {t.useOriginalCostume}
+          {c.useOriginal}
         </button>
         <button type="button" className="secondary-button" onClick={onClose}>
           {t.cancelExtraction}
@@ -172,9 +204,11 @@ export function CostumeExtractionDialog({
           onClick={onConfirm}
         >
           <Check size={16} />
-          {t.confirmCostume}
+          {c.confirm}
         </button>
       </div>
     </Modal>
   );
 }
+
+export const CostumeExtractionDialog = ExtractionDialog;

@@ -1,0 +1,87 @@
+# open-pose-costume MCP
+
+给 Agent 用的姿势/服饰/人物素材库与生图接口。两种形态共用同一套工具：
+
+- **stdio**：`node mcp/server.mjs`，跑在 Agent 所在机器，能读本地图片路径上传。
+- **远程 HTTP**：`POST http://210.126.232.128:38001/mcp`（Streamable HTTP JSON-RPC），图片走 URL 或 base64。
+
+手写零依赖 JSON-RPC（协议面只有 initialize/ping/tools/list/tools/call），不依赖 MCP SDK。
+
+## 工具
+
+| 工具 | 说明 | 额度 |
+|---|---|---|
+| `search_references` | 按 kind/关键词/分类搜素材库（含 MCP 素材） | 不消耗 |
+| `generate_image` | 姿势+服饰+人物三参考生成；参考可为编号/本地路径(stdio)/URL/base64；`wait` 默认等完成并返回图片，`save_to` 仅 stdio | 1 次/日额度，失败回补 |
+| `extract_costume` / `extract_pose` | 从图片提取服饰素材 / 素体姿势 | 1 次 |
+| `get_job` | 查任务状态与结果 | 不消耗 |
+| `list_history` / `get_stats` | 服务端历史 / 今日用量与剩余额度 | 不消耗 |
+| `list_assets` / `get_asset` | MCP 素材库列表/详情 | 不消耗 |
+| `add_asset` / `update_asset` / `remove_asset` | 新增/修改/下架素材（软删，可恢复）；改完刷新网页即见 | 不消耗生图额度 |
+
+生成与网页共用每日 100 次额度与服务端历史。
+
+## 鉴权
+
+- 远程 `/mcp` 与素材写操作需要独立 MCP token：`Authorization: Bearer <OPC_MCP_TOKEN>`。
+- token 在雨云机上生成并存 `/opt/opc/.env`（600）。查看（SSH 到雨云后）：`grep OPC_MCP_TOKEN /opt/opc/.env`。
+- 轮换：改 `/opt/opc/.env` 里的 `OPC_MCP_TOKEN` 为新随机值后 `systemctl restart opc-api`，旧 token 立即失效。
+- stdio 版可用 `OPC_MCP_TOKEN`，或用站点密码 `OPC_SITE_PASSWORD` 登录换 token（二选一，推荐前者）。
+
+环境变量：`OPC_BASE_URL`（默认 `http://210.126.232.128:38001`）、`OPC_MCP_TOKEN`、`OPC_SITE_PASSWORD`。
+
+## 配置片段
+
+把 `<仓库路径>` 换成本机 clone 路径，`<MCP_TOKEN>` 换机上 token。
+
+### Codex（`~/.codex/config.toml`）
+
+```toml
+[mcp_servers.open-pose-costume]
+command = "node"
+args = ["<仓库路径>/mcp/server.mjs"]
+env = { OPC_BASE_URL = "http://210.126.232.128:38001", OPC_MCP_TOKEN = "<MCP_TOKEN>" }
+```
+
+### Claude Code（`.mcp.json` 或 `claude mcp add`）
+
+```json
+{
+  "mcpServers": {
+    "open-pose-costume": {
+      "command": "node",
+      "args": ["<仓库路径>/mcp/server.mjs"],
+      "env": { "OPC_BASE_URL": "http://210.126.232.128:38001", "OPC_MCP_TOKEN": "<MCP_TOKEN>" }
+    }
+  }
+}
+```
+
+### DSH / OpenClaw（通用 mcpServers JSON）
+
+```json
+{
+  "mcpServers": {
+    "open-pose-costume": {
+      "command": "node",
+      "args": ["<仓库路径>/mcp/server.mjs"],
+      "env": { "OPC_BASE_URL": "http://210.126.232.128:38001", "OPC_MCP_TOKEN": "<MCP_TOKEN>" }
+    }
+  }
+}
+```
+
+### 远程 HTTP（只支持远程 MCP 的客户端）
+
+```json
+{
+  "mcpServers": {
+    "open-pose-costume": {
+      "url": "http://210.126.232.128:38001/mcp",
+      "headers": { "Authorization": "Bearer <MCP_TOKEN>" }
+    }
+  }
+}
+```
+
+注意：远程版不支持本地图片路径与 `save_to`，图片用 URL 或 base64；结果返回图片内容、历史 id 与结果图链接（链接需带鉴权头访问）。

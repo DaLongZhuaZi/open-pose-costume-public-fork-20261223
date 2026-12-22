@@ -1,5 +1,6 @@
 import { generateReferenceImage, ImageGenerationError, validateReferenceFile } from './generation';
 import type { ImageConfig, UploadedImageReference } from './generation';
+import type { Kind } from './types';
 
 export const costumeExtractionPrompt = `Extract the complete outfit from the attached image into a clean clothing reference on a plain white background.
 Show only the garments, shoes and outfit accessories, arranged as an unobstructed, front-facing flat lay or invisible-body product display.
@@ -7,21 +8,34 @@ Remove the person, face, hair, skin, body parts, mannequin and original backgrou
 Preserve the original garment design, silhouette, proportions, colors, fabric texture, patterns and decorative details as faithfully as possible.
 Keep all visible outfit pieces together in one image. Do not invent additional clothing or accessories. No text, labels, logos added or borders.`;
 
-export async function extractCostume(
+const uploadTitles: Record<Kind, UploadedImageReference['title']> = {
+  pose: { zh: '上传的姿势', en: 'Uploaded pose' },
+  costume: { zh: '上传的服饰', en: 'Uploaded outfit' },
+  character: { zh: '上传的人物', en: 'Uploaded character' },
+};
+const uploadLabels: Record<Kind, UploadedImageReference['variant']['label']> = {
+  pose: { zh: '姿势', en: 'Pose' },
+  costume: { zh: '服饰', en: 'Outfit' },
+  character: { zh: '人物', en: 'Character' },
+};
+
+export async function extractUploadedReference(
   config: ImageConfig,
   file: File,
+  kind: Kind,
+  prompt: string,
   signal: AbortSignal,
   fetcher: typeof fetch = fetch,
 ): Promise<File> {
   const reference: UploadedImageReference = {
-    kind: 'costume',
+    kind,
     file,
-    title: { zh: '上传的服饰', en: 'Uploaded outfit' },
+    title: uploadTitles[kind],
     keywords: { zh: '', en: '' },
     variant: {
-      id: 'costume-upload',
+      id: `${kind}-upload`,
       angle: 'front',
-      label: { zh: '服饰', en: 'Outfit' },
+      label: uploadLabels[kind],
       thumbnail: '',
       image: '',
       original: '',
@@ -30,7 +44,7 @@ export async function extractCostume(
   const source = await generateReferenceImage(
     { ...config, size: '1024x1536' },
     [reference],
-    costumeExtractionPrompt,
+    prompt,
     signal,
     fetcher,
   );
@@ -44,8 +58,17 @@ export async function extractCostume(
   const blob = await response.blob();
   const extension = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }[blob.type];
   if (!extension) throw new ImageGenerationError('invalidResult');
-  const extracted = new File([blob], `costume-extracted.${extension}`, { type: blob.type });
-  await validateReferenceFile(extracted, 'costume');
+  const extracted = new File([blob], `${kind}-extracted.${extension}`, { type: blob.type });
+  await validateReferenceFile(extracted, kind);
   signal.throwIfAborted();
   return extracted;
+}
+
+export async function extractCostume(
+  config: ImageConfig,
+  file: File,
+  signal: AbortSignal,
+  fetcher: typeof fetch = fetch,
+): Promise<File> {
+  return extractUploadedReference(config, file, 'costume', costumeExtractionPrompt, signal, fetcher);
 }

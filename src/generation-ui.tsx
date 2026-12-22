@@ -26,12 +26,16 @@ import {
   imageServiceForConfig,
   imageServicePresets,
   imageSizesForConfig,
+  getSiteToken,
   loadImageConfigState,
+  loginSite,
   saveImageConfigState,
 } from './generation';
 import type { GenerationJob, ImageConfig, ImageService } from './generation';
 import type { Lang } from './types';
 import { isLocalReferenceAsset } from './custom-assets';
+import { fetchSiteStats } from './server-history';
+import type { SiteStats } from './server-history';
 
 function imageExtension(type: string): string {
   return type === 'image/png'
@@ -189,8 +193,18 @@ export function ImageSettings({
   });
   const serviceDrafts = useRef(initialDrafts);
   const [showKey, setShowKey] = useState(false);
+  const [sitePassword, setSitePassword] = useState('');
+  const [siteLoggedIn, setSiteLoggedIn] = useState(() => Boolean(getSiteToken()));
+  const [siteLoginBusy, setSiteLoginBusy] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
   const [error, setError] = useState('');
+  const [siteStats, setSiteStats] = useState<SiteStats | null>(null);
+  useEffect(() => {
+    if (!siteLoggedIn) return;
+    let alive = true;
+    void fetchSiteStats().then((stats) => { if (alive) setSiteStats(stats); }).catch(() => {});
+    return () => { alive = false; };
+  }, [siteLoggedIn]);
   const update = (key: keyof ImageConfig, value: string | boolean) => {
     setDraft((old) => {
       const next = { ...old, [key]: value };
@@ -228,6 +242,10 @@ export function ImageSettings({
           onSubmit={(event) => {
             event.preventDefault();
             try {
+              if (service === 'site' && !getSiteToken() && !draft.apiKey) {
+                setError(t.siteCaveat);
+                return;
+              }
               serviceDrafts.current[service] = draft;
               onSave(saveImageConfigState(serviceDrafts.current, service));
             } catch (failure) {
@@ -245,6 +263,24 @@ export function ImageSettings({
           <fieldset className="image-service-picker">
             <legend>{t.service}</legend>
             <div className="image-service-options">
+              <label className={service === 'site' ? 'selected' : ''}>
+                <input
+                  type="radio"
+                  name="image-service"
+                  value="site"
+                  checked={service === 'site'}
+                  onChange={() => chooseService('site')}
+                />
+                <span className="image-service-copy">
+                  <span>
+                    <strong>{t.siteTitle}</strong>
+                    <em>{t.siteTag}</em>
+                  </span>
+                  <small className="service-positive">{t.siteBenefit}</small>
+                  <small className="service-caveat">{t.siteCaveat}</small>
+                  <small>{imageServicePresets.site.model}</small>
+                </span>
+              </label>
               <label className={service === 'openwego' ? 'selected' : ''}>
                 <input
                   type="radio"
@@ -308,6 +344,63 @@ export function ImageSettings({
               <small>{t.atomflowBaseUrlHint}</small>
             </label>
           )}
+          {service === 'site' && (
+            <div className="api-key-field">
+              <label htmlFor="site-password">{t.sitePassword}</label>
+              {siteLoggedIn ? (
+                <>
+                  <small className="api-key-hint">{t.siteLoggedIn}</small>
+                  {siteStats && (
+                    <div className="site-stats-panel" role="status">
+                      <strong>{t.siteStatsTitle}</strong>
+                      <span>{t.siteStatsToday} {siteStats.today}</span>
+                      <span>{t.siteStatsSuccess} {siteStats.succeeded}</span>
+                      <span>{t.siteStatsFailed} {siteStats.failed}</span>
+                      <span>{t.siteStatsAvg} {siteStats.avgDurationMs == null ? '—' : `${Math.round(siteStats.avgDurationMs / 1000)}${t.siteStatsSeconds}`}</span>
+                      <span>{t.siteStatsRemaining} {siteStats.remaining}/{siteStats.dailyLimit}</span>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  <span className="api-key-input">
+                    <input
+                      id="site-password"
+                      type="password"
+                      autoComplete="current-password"
+                      value={sitePassword}
+                      onChange={(e) => setSitePassword(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={siteLoginBusy || !sitePassword}
+                      onClick={async () => {
+                        setSiteLoginBusy(true);
+                        setError('');
+                        try {
+                          const token = await loginSite(sitePassword);
+                          setSiteLoggedIn(true);
+                          setSitePassword('');
+                          const next = { ...draft, apiKey: token, rememberKey: true };
+                          serviceDrafts.current.site = next;
+                          setDraft(next);
+                        } catch (failure) {
+                          setError(failure instanceof Error ? failure.message : t.storageFailed);
+                        } finally {
+                          setSiteLoginBusy(false);
+                        }
+                      }}
+                    >
+                      {t.siteLogin}
+                    </button>
+                  </span>
+                  <small className="api-key-hint">{t.siteLoginHint}</small>
+                </>
+              )}
+            </div>
+          )}
+          {service !== 'site' && (
           <div className="api-key-field">
             <div className="api-key-label">
               <label htmlFor="image-api-key">{t.apiKeyRequired}</label>
@@ -352,6 +445,8 @@ export function ImageSettings({
               {service === 'openwego' ? t.openWegoKeyHint : t.atomflowKeyHint}
             </small>
           </div>
+          )}
+          {service !== 'site' && (
           <label className="image-model-field">
             {t.model}
             <input
@@ -363,7 +458,8 @@ export function ImageSettings({
             />
             <small>{t.modelHint}</small>
           </label>
-          {(service === 'atomflow' || draft.apiKey) && (
+          )}
+          {service !== 'site' && (service === 'atomflow' || draft.apiKey) && (
             <label className="remember-key">
               <input
                 type="checkbox"
@@ -407,7 +503,9 @@ export function ImageSettings({
             </div>
           </details>
           <p className={`settings-note ${service === 'openwego' ? 'openwego-credit' : ''}`}>
-            {service === 'openwego' ? (
+            {service === 'site' ? (
+              t.siteUsage
+            ) : service === 'openwego' ? (
               <>
                 {t.openWegoUsage}
                 <strong>{t.openWegoThanks}</strong>
@@ -429,6 +527,11 @@ export function ImageSettings({
                 try {
                   clearImageConfig();
                   serviceDrafts.current = {
+                    site: {
+                      ...defaultImageConfig,
+                      ...imageServicePresets.site,
+                      apiKey: '',
+                    },
                     openwego: { ...defaultImageConfig },
                     atomflow: {
                       ...defaultImageConfig,
@@ -436,8 +539,13 @@ export function ImageSettings({
                       apiKey: '',
                     },
                   };
-                  setService('openwego');
-                  setDraft({ ...defaultImageConfig });
+                  setService('site');
+                  setSiteLoggedIn(false);
+                  setDraft({
+                    ...defaultImageConfig,
+                    ...imageServicePresets.site,
+                    apiKey: '',
+                  });
                   onClear();
                 } catch {
                   setError(t.storageFailed);
@@ -480,7 +588,7 @@ export function ImageSettings({
           </div>
           <p className="api-guide-intro">{guideIntro}</p>
           <ol className="api-guide-steps">
-            {apiGuideSteps[service][lang].map((step, index) => (
+            {apiGuideSteps[service === 'site' ? 'openwego' : service][lang].map((step: string, index: number) => (
               <li key={step}>
                 <span aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
                 <p>{step}</p>

@@ -37,7 +37,8 @@ import { ImageSettings, ImageSettingsButton } from './generation-ui';
 import { GenerationStudio } from './generation-studio';
 import { studioCopy } from './studio-copy';
 import { extractCostume } from './costume-extraction';
-import { CostumeExtractionDialog } from './costume-extraction-ui';
+import { extractPose } from './pose-extraction';
+import { ExtractionDialog } from './costume-extraction-ui';
 import { generationCopy } from './generation-copy';
 import {
   defaultImageConfig,
@@ -68,7 +69,7 @@ import { resolveCustomAssets } from './custom-assets';
 import { ReferenceFilters, ReferenceBadges, CategoryFilter } from './reference-filters';
 import { FilterSelect } from './filter-select';
 import type { Sort, View } from './library';
-import type { Catalog, Lang, Reference, Variant } from './types';
+import type { Catalog, Kind, Lang, Reference, Variant } from './types';
 
 type Board = { pose?: string; costume?: string; character?: string };
 const initialParams = new URLSearchParams(window.location.search);
@@ -146,17 +147,19 @@ export default function App() {
   const [board, setBoard] = useState<Board>(() => storageGet('opc-board', {}, isBoard));
   const [characterReference, setCharacterReference] = useState<UploadedImageReference | null>(null);
   const [costumeReference, setCostumeReference] = useState<UploadedImageReference | null>(null);
-  const [costumeLoading, setCostumeLoading] = useState(false);
-  const [pendingCostume, setPendingCostume] = useState<File | null>(null);
-  const [costumeDialogOpen, setCostumeDialogOpen] = useState(false);
-  const [extractedCostume, setExtractedCostume] = useState<File | null>(null);
+  const [poseReference, setPoseReference] = useState<UploadedImageReference | null>(null);
+  const [extractionKind, setExtractionKind] = useState<'costume' | 'pose'>('costume');
+  const [extractionLoading, setExtractionLoading] = useState(false);
+  const [pendingExtraction, setPendingExtraction] = useState<File | null>(null);
+  const [extractionDialogOpen, setExtractionDialogOpen] = useState(false);
+  const [extractedFile, setExtractedFile] = useState<File | null>(null);
   const [extractionError, setExtractionError] = useState('');
-  const costumeController = useRef<AbortController | null>(null);
+  const extractionController = useRef<AbortController | null>(null);
   const [characterLoading, setCharacterLoading] = useState(false);
   const [characterError, setCharacterError] = useState('');
   const [studioAngle, setStudioAngle] = useState('front');
   const characterTask = useRef(0);
-  const costumeTask = useRef(0);
+  const extractionTask = useRef(0);
   const [panel, setPanel] = useState<'project' | 'settings' | 'usage' | 'guide' | null>(null);
   const [imageConfig, setImageConfig] = useState(loadImageConfig);
   const [generationJob, setGenerationJob] = useState<GenerationJob | null>(null);
@@ -257,8 +260,8 @@ export default function App() {
   useEffect(
     () => () => {
       characterTask.current++;
-      costumeTask.current++;
-      costumeController.current?.abort();
+      extractionTask.current++;
+      extractionController.current?.abort();
     },
     [],
   );
@@ -274,6 +277,12 @@ export default function App() {
       if (preview?.startsWith('blob:')) URL.revokeObjectURL(preview);
     };
   }, [costumeReference]);
+  useEffect(() => {
+    const preview = poseReference?.variant.image;
+    return () => {
+      if (preview?.startsWith('blob:')) URL.revokeObjectURL(preview);
+    };
+  }, [poseReference]);
   useEffect(() => {
     const url = new URL(window.location.href);
     url.search = '';
@@ -460,15 +469,17 @@ export default function App() {
         }
       : null);
   const boardCount =
-    Number(!!boardPose) + Number(!!(costumeReference || boardCostume)) + Number(!!activeCharacter);
+    Number(!!(poseReference || boardPose)) +
+    Number(!!(costumeReference || boardCostume)) +
+    Number(!!activeCharacter);
   const onBoard = (item: Reference) =>
     item.kind === 'character'
       ? !characterReference && board.character === item.id
       : item.kind === 'costume'
         ? !costumeReference && board.costume === item.id
-        : board[item.kind] === item.id;
+        : !poseReference && board.pose === item.id;
   const studioReferences: ImageReference[] = [];
-  for (const item of [boardPose, costumeReference ? undefined : boardCostume]) {
+  for (const item of [poseReference ? undefined : boardPose, costumeReference ? undefined : boardCostume]) {
     if (!item) continue;
     const variant =
       item.variants.find(
@@ -476,6 +487,7 @@ export default function App() {
       ) || item.variants[0];
     studioReferences.push({ kind: item.kind, title: item.title, keywords: item.keywords, variant });
   }
+  if (poseReference) studioReferences.unshift(poseReference);
   if (costumeReference) studioReferences.push(costumeReference);
   if (activeCharacter) studioReferences.push(activeCharacter);
   const navItems = [
@@ -539,10 +551,14 @@ export default function App() {
     notify(exists ? t.removedToast : t.savedToast);
   }
   function addToBoard(item: Reference) {
-    if (item.kind === 'costume') {
-      cancelCostumeExtraction();
-      setCostumeLoading(false);
-      setCostumeReference(null);
+    if (item.kind === 'costume' || item.kind === 'pose') {
+      cancelExtraction();
+      setExtractionLoading(false);
+      if (item.kind === 'costume') setCostumeReference(null);
+      else {
+        setPoseReference(null);
+        setPoseDepth(false);
+      }
       setCharacterError('');
     }
     if (item.kind === 'character') {
@@ -655,40 +671,41 @@ export default function App() {
       });
     }
   }
-  function cancelCostumeExtraction() {
-    costumeTask.current++;
-    costumeController.current?.abort();
-    costumeController.current = null;
-    setCostumeLoading(false);
-    setPendingCostume(null);
-    setCostumeDialogOpen(false);
-    setExtractedCostume(null);
+  function cancelExtraction() {
+    extractionTask.current++;
+    extractionController.current?.abort();
+    extractionController.current = null;
+    setExtractionLoading(false);
+    setPendingExtraction(null);
+    setExtractionDialogOpen(false);
+    setExtractedFile(null);
     setExtractionError('');
   }
-  async function selectReferenceFile(file: File, kind: 'character' | 'costume') {
+  async function selectReferenceFile(file: File, kind: Kind) {
     if (kind === 'character') return applyReferenceFile(file, kind);
-    cancelCostumeExtraction();
-    setCostumeDialogOpen(true);
-    const task = costumeTask.current;
+    cancelExtraction();
+    setExtractionKind(kind);
+    setExtractionDialogOpen(true);
+    const task = extractionTask.current;
     try {
-      await validateReferenceFile(file, 'costume');
-      if (task !== costumeTask.current) return false;
-      setPendingCostume(file);
+      await validateReferenceFile(file, kind);
+      if (task !== extractionTask.current) return false;
+      setPendingExtraction(file);
       setCharacterError('');
       return true;
     } catch (error) {
-      if (task === costumeTask.current) {
-        const code = error instanceof ImageGenerationError ? error.code : 'costumeInvalid';
+      if (task === extractionTask.current) {
+        const code = error instanceof ImageGenerationError ? error.code : `${kind}Invalid`;
         setExtractionError(
           generationCopy[lang][code as keyof typeof generationCopy.zh] ||
-            generationCopy[lang].costumeInvalid,
+            generationCopy[lang][`${kind}Invalid` as keyof typeof generationCopy.zh],
         );
       }
       return false;
     }
   }
-  async function runCostumeExtraction() {
-    if (!pendingCostume || costumeController.current) return;
+  async function runExtraction() {
+    if (!pendingExtraction || extractionController.current) return;
     try {
       normalizeImageConfig(imageConfig);
     } catch {
@@ -696,40 +713,54 @@ export default function App() {
       setPanel('settings');
       return;
     }
-    const task = ++costumeTask.current;
+    const kind = extractionKind;
+    const task = ++extractionTask.current;
     const controller = new AbortController();
-    costumeController.current = controller;
-    setCostumeLoading(true);
-    setExtractedCostume(null);
+    extractionController.current = controller;
+    setExtractionLoading(true);
+    setExtractedFile(null);
     setExtractionError('');
     let preview = '';
     try {
-      const file = await extractCostume(imageConfig, pendingCostume, controller.signal);
+      const file = await (kind === 'pose' ? extractPose : extractCostume)(
+        imageConfig,
+        pendingExtraction,
+        controller.signal,
+      );
       preview = URL.createObjectURL(file);
       const image = new Image();
       image.src = preview;
       await image.decode();
-      if (task === costumeTask.current) setExtractedCostume(file);
+      if (task === extractionTask.current) setExtractedFile(file);
     } catch (error) {
-      if (task === costumeTask.current) {
+      if (task === extractionTask.current) {
         const code = error instanceof ImageGenerationError ? error.code : 'networkFailed';
         const detail = error instanceof ImageGenerationError ? error.message : '';
+        const failed =
+          kind === 'pose'
+            ? studioCopy[lang].poseExtractionFailed
+            : studioCopy[lang].costumeExtractionFailed;
         setExtractionError(
-          `${studioCopy[lang].costumeExtractionFailed} ${generationCopy[lang][code as keyof typeof generationCopy.zh] || generationCopy[lang].networkFailed}${detail ? `\n${detail}` : ''}`,
+          `${failed} ${generationCopy[lang][code as keyof typeof generationCopy.zh] || generationCopy[lang].networkFailed}${detail ? `\n${detail}` : ''}`,
         );
       }
     } finally {
       if (preview) URL.revokeObjectURL(preview);
-      if (task === costumeTask.current) {
-        costumeController.current = null;
-        setCostumeLoading(false);
+      if (task === extractionTask.current) {
+        extractionController.current = null;
+        setExtractionLoading(false);
       }
     }
   }
-  async function applyReferenceFile(file: File, kind: 'character' | 'costume') {
-    const taskRef = kind === 'character' ? characterTask : costumeTask;
-    const setLoading = kind === 'character' ? setCharacterLoading : setCostumeLoading;
-    const setReference = kind === 'character' ? setCharacterReference : setCostumeReference;
+  async function applyReferenceFile(file: File, kind: Kind) {
+    const taskRef = kind === 'character' ? characterTask : extractionTask;
+    const setLoading = kind === 'character' ? setCharacterLoading : setExtractionLoading;
+    const setReference =
+      kind === 'character'
+        ? setCharacterReference
+        : kind === 'costume'
+          ? setCostumeReference
+          : setPoseReference;
     const task = ++taskRef.current;
     setLoading(true);
     setCharacterError('');
@@ -749,37 +780,54 @@ export default function App() {
         title:
           kind === 'character'
             ? { zh: '人物参考', en: 'Character reference' }
-            : { zh: '服饰参考', en: 'Outfit reference' },
+            : kind === 'costume'
+              ? { zh: '服饰参考', en: 'Outfit reference' }
+              : { zh: '姿势参考', en: 'Pose reference' },
         keywords: {
           zh:
             kind === 'character'
               ? '保留所附人物的五官、脸型、发型发色、肤色、体型比例与画风'
-              : '采用所附服饰图片中的穿搭、配色、版型和材质，不采用服装模特的身份和姿势',
+              : kind === 'costume'
+                ? '采用所附服饰图片中的穿搭、配色、版型和材质，不采用服装模特的身份和姿势'
+                : '仅采用所附图片的动作、朝向与构图，不采用图中人物的身份、脸、发型和服装',
           en:
             kind === 'character'
               ? 'Preserve the attached character’s face, hairstyle, hair color, skin tone, proportions and visual style'
-              : 'Use the outfit, colors, garment shape and materials from the uploaded costume; do not copy the clothing model’s identity or pose',
+              : kind === 'costume'
+                ? 'Use the outfit, colors, garment shape and materials from the uploaded costume; do not copy the clothing model’s identity or pose'
+                : 'Use only the gesture, facing and framing from the uploaded pose image; do not copy the person’s identity, face, hairstyle or clothing',
         },
         variant: {
           id: `${kind}-upload`,
           angle: 'front',
           label:
-            kind === 'character' ? { zh: '人物', en: 'Character' } : { zh: '服饰', en: 'Costume' },
+            kind === 'character'
+              ? { zh: '人物', en: 'Character' }
+              : kind === 'costume'
+                ? { zh: '服饰', en: 'Costume' }
+                : { zh: '姿势', en: 'Pose' },
           thumbnail: preview,
           image: preview,
           original: preview,
         },
       });
       preview = ''; // Ownership passes to the reference cleanup effect.
-      if (kind === 'costume') {
-        cancelCostumeExtraction();
-        notify(studioCopy[lang].costumeExtracted);
+      if (kind === 'pose') setPoseDepth(false);
+      if (kind !== 'character') {
+        cancelExtraction();
+        notify(
+          kind === 'pose' ? studioCopy[lang].poseExtracted : studioCopy[lang].costumeExtracted,
+        );
       }
       return true;
     } catch (error) {
       if (task === taskRef.current) {
         const code = error instanceof ImageGenerationError ? error.code : `${kind}Invalid`;
-        if (kind === 'costume') setExtractionError(generationCopy[lang].costumeInvalid);
+        if (kind !== 'character')
+          setExtractionError(
+            generationCopy[lang][code as keyof typeof generationCopy.zh] ||
+              generationCopy[lang][`${kind}Invalid` as keyof typeof generationCopy.zh],
+          );
         else setCharacterError(code);
       }
       return false;
@@ -797,10 +845,11 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
   function chooseStudioReference(item: Reference, angle = 'front') {
-    if (item.kind === 'costume') {
-      cancelCostumeExtraction();
-      setCostumeLoading(false);
-      setCostumeReference(null);
+    if (item.kind === 'costume' || item.kind === 'pose') {
+      cancelExtraction();
+      setExtractionLoading(false);
+      if (item.kind === 'costume') setCostumeReference(null);
+      else setPoseReference(null);
       setCharacterError('');
     }
     if (item.kind === 'character') {
@@ -816,10 +865,14 @@ export default function App() {
     setBoard((old) => ({ ...old, [item.kind]: item.id }));
   }
   function removeStudioReference(kind: Reference['kind']) {
-    if (kind === 'costume') {
-      cancelCostumeExtraction();
-      setCostumeLoading(false);
-      setCostumeReference(null);
+    if (kind === 'costume' || kind === 'pose') {
+      cancelExtraction();
+      setExtractionLoading(false);
+      if (kind === 'costume') setCostumeReference(null);
+      else {
+        setPoseReference(null);
+        setPoseDepth(false);
+      }
       setCharacterError('');
     }
     if (kind === 'character') {
@@ -1508,7 +1561,7 @@ export default function App() {
             poseItem={boardPose}
             job={generationJob}
             config={imageConfig}
-            characterLoading={characterLoading || costumeLoading}
+            characterLoading={characterLoading || extractionLoading}
             characterError={characterError}
             poseDepth={poseDepth}
             onDepth={setPoseDepth}
@@ -1516,9 +1569,10 @@ export default function App() {
             onRemove={removeStudioReference}
             onAngle={setStudioAngle}
             onUpload={(file, kind) => void selectReferenceFile(file, kind)}
-            onOpenCostumeUpload={() => {
-              cancelCostumeExtraction();
-              setCostumeDialogOpen(true);
+            onOpenExtractionUpload={(kind) => {
+              cancelExtraction();
+              setExtractionKind(kind);
+              setExtractionDialogOpen(true);
             }}
             onSettings={() => setPanel('settings')}
             onRun={(references, prompt, options) => void runGeneration(references, prompt, options)}
@@ -1527,12 +1581,14 @@ export default function App() {
             onRestore={(record, references, source) => {
               if (generationJob?.status === 'loading') return;
               characterTask.current++;
-              cancelCostumeExtraction();
-              setCostumeLoading(false);
+              cancelExtraction();
+              setExtractionLoading(false);
               setCharacterLoading(false);
               setCharacterError('');
               const costume = references.find((ref) => ref.kind === 'costume');
               setCostumeReference(costume && 'file' in costume ? costume : null);
+              const uploadedPose = references.find((ref) => ref.kind === 'pose');
+              setPoseReference(uploadedPose && 'file' in uploadedPose ? uploadedPose : null);
               const character = references.find((ref) => ref.kind === 'character');
               setCharacterReference(character && 'file' in character ? character : null);
               const nextBoard: Board = {};
@@ -1665,7 +1721,7 @@ export default function App() {
                 </button>
                 <button
                   className="text-action reference-generate"
-                  disabled={!imageReady || characterLoading || costumeLoading}
+                  disabled={!imageReady || characterLoading || extractionLoading}
                   onClick={() => beginGeneration(selected)}
                 >
                   <Sparkles size={14} />
@@ -1730,24 +1786,25 @@ export default function App() {
         </Modal>
       )}
 
-      {costumeDialogOpen && (
-        <CostumeExtractionDialog
+      {extractionDialogOpen && (
+        <ExtractionDialog
           lang={lang}
-          file={pendingCostume}
-          result={extractedCostume}
-          loading={costumeLoading}
+          kind={extractionKind}
+          file={pendingExtraction}
+          result={extractedFile}
+          loading={extractionLoading}
           error={extractionError}
-          onUpload={(file) => void selectReferenceFile(file, 'costume')}
-          onExtract={() => void runCostumeExtraction()}
+          onUpload={(file) => void selectReferenceFile(file, extractionKind)}
+          onExtract={() => void runExtraction()}
           onUseOriginal={() => {
-            if (pendingCostume && !costumeLoading)
-              void applyReferenceFile(pendingCostume, 'costume');
+            if (pendingExtraction && !extractionLoading)
+              void applyReferenceFile(pendingExtraction, extractionKind);
           }}
           onConfirm={() => {
-            if (extractedCostume && !costumeLoading)
-              void applyReferenceFile(extractedCostume, 'costume');
+            if (extractedFile && !extractionLoading)
+              void applyReferenceFile(extractedFile, extractionKind);
           }}
-          onClose={cancelCostumeExtraction}
+          onClose={cancelExtraction}
         />
       )}
       {panel === 'settings' && (

@@ -24,6 +24,7 @@ import { ComparisonWipe, ImageDownloadButton, ImageLightbox } from './generation
 import { generationCopy } from './generation-copy';
 import { studioCopy } from './studio-copy';
 import {
+  getSiteToken,
   imageConfigReady,
   imageServiceForConfig,
   imageSizesForConfig,
@@ -37,6 +38,15 @@ import {
   saveGenerationRecord,
 } from './generation-history';
 import type { GenerationRecord } from './generation-history';
+import {
+  deleteServerHistory,
+  exportServerHistory,
+  fetchHistoryImageBlob,
+  fetchServerHistory,
+  fetchSiteStats,
+  resolveServerHistoryReferences,
+} from './server-history';
+import type { ServerHistoryItem, SiteStats } from './server-history';
 import { filterReferences } from './library';
 import { ReferenceFilters, ReferenceBadges, CategoryFilter } from './reference-filters';
 import { isCustomAsset } from './custom-assets';
@@ -323,6 +333,81 @@ function HistoryThumbnail({
   );
 }
 
+function ServerHistoryThumbnail({
+  record,
+  onRestore,
+  onDelete,
+  lang,
+}: {
+  record: ServerHistoryItem;
+  onRestore: () => void;
+  onDelete: () => void;
+  lang: Lang;
+}) {
+  const [source, setSource] = useState('');
+  const t = studioCopy[lang];
+  useEffect(() => {
+    if (!record.hasImage) return;
+    let url = '';
+    let alive = true;
+    void fetchHistoryImageBlob(record.id)
+      .then((blob) => {
+        if (!alive) return;
+        url = URL.createObjectURL(blob);
+        setSource(url);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [record.id, record.hasImage]);
+  const statusText =
+    record.status === 'failed'
+      ? t.historyStatusFailed
+      : record.status === 'cancelled'
+        ? t.historyStatusCancelled
+        : record.status === 'succeeded'
+          ? ''
+          : t.historyStatusActive;
+  return (
+    <article className="studio-history-item">
+      <button onClick={onRestore} disabled={!record.hasImage} aria-label={t.restore}>
+        {source ? (
+          <img src={source} alt={generationCopy[lang].generated} />
+        ) : (
+          <span className="studio-history-placeholder">{statusText || '…'}</span>
+        )}
+        <span>
+          {new Date(record.createdAt).toLocaleString(lang === 'zh' ? 'zh-CN' : 'en', {
+            month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+          })}
+          <small>
+            {record.route} · {record.model} · {record.size}
+            {record.durationMs != null && ` · ${Math.round(record.durationMs / 1000)}${t.seconds}`}
+          </small>
+          {statusText && <small>{statusText}</small>}
+          {record.error?.detail && <small className="studio-history-error">{record.error.detail}</small>}
+          <small>
+            {t.historyExpires} {new Date(record.expiresAt).toLocaleDateString(lang === 'zh' ? 'zh-CN' : 'en')}
+            {record.expiringSoon && ` · ${t.historyExpiringSoon}`}
+          </small>
+        </span>
+      </button>
+      <div className="studio-history-actions">
+        {source && (
+          <a className="studio-history-download secondary-button" href={source} download={`opc-${record.id}.png`}>
+            <Download size={14} /> {t.downloadReferences.replace(/参考图|refs/i, '') || 'Download'}
+          </a>
+        )}
+        <button className="icon-button" aria-label={t.delete} onClick={onDelete}>
+          <Trash2 size={15} />
+        </button>
+      </div>
+    </article>
+  );
+}
+
 export function GenerationStudio({
   lang,
   references,
@@ -338,7 +423,7 @@ export function GenerationStudio({
   onRemove,
   onAngle,
   onUpload,
-  onOpenCostumeUpload,
+  onOpenExtractionUpload,
   onSettings,
   onRun,
   onCancel,
@@ -358,8 +443,8 @@ export function GenerationStudio({
   onChoose: (item: Reference, angle?: string) => void;
   onRemove: (kind: Kind) => void;
   onAngle: (angle: string) => void;
-  onUpload: (file: File, kind: 'character' | 'costume') => void;
-  onOpenCostumeUpload: () => void;
+  onUpload: (file: File, kind: Kind) => void;
+  onOpenExtractionUpload: (kind: 'costume' | 'pose') => void;
   onSettings: () => void;
   onRun: (
     references: ImageReference[],
@@ -391,6 +476,12 @@ export function GenerationStudio({
   const [historyOpen, setHistoryOpen] = useState(false);
   const [history, setHistory] = useState<GenerationRecord[]>([]);
   const [historyError, setHistoryError] = useState(false);
+  const [serverHistory, setServerHistory] = useState<ServerHistoryItem[]>([]);
+  const [serverHistoryTotal, setServerHistoryTotal] = useState(0);
+  const [serverHistoryPage, setServerHistoryPage] = useState(1);
+  const [serverHistoryError, setServerHistoryError] = useState(false);
+  const [siteStats, setSiteStats] = useState<SiteStats | null>(null);
+  const siteLoggedIn = Boolean(getSiteToken());
   const [elapsed, setElapsed] = useState(0);
   const [imageFailed, setImageFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -443,6 +534,37 @@ export function GenerationStudio({
       .catch(() => setHistoryError(true));
     return () => restoredUrls.current.forEach(URL.revokeObjectURL);
   }, []);
+  const loadServerHistory = (page: number, append = false) => {
+    if (!getSiteToken()) return;
+    void fetchServerHistory(page, 20)
+      .then((result) => {
+        setServerHistory((rows) => (append ? [...rows, ...result.items] : result.items));
+        setServerHistoryTotal(result.total);
+        setServerHistoryPage(result.page);
+        setServerHistoryError(false);
+      })
+      .catch(() => setServerHistoryError(true));
+  };
+  const refreshSiteStats = () => {
+    if (!getSiteToken()) return;
+    void fetchSiteStats().then(setSiteStats).catch(() => {});
+  };
+  useEffect(() => {
+    if (!siteLoggedIn) return;
+    loadServerHistory(1);
+    refreshSiteStats();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [siteLoggedIn]);
+  useEffect(() => {
+    if (historyOpen && siteLoggedIn) loadServerHistory(1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [historyOpen]);
+  useEffect(() => {
+    if (!siteLoggedIn || !job || job.status === 'loading') return;
+    loadServerHistory(1);
+    refreshSiteStats();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [job?.status]);
   useEffect(() => {
     setImageFailed(false);
   }, [job?.result]);
@@ -520,6 +642,40 @@ export function GenerationStudio({
     onRestore(record, restoredRefs, source);
     setHistoryOpen(false);
   }
+  async function restoreServer(record: ServerHistoryItem) {
+    try {
+      const blob = await fetchHistoryImageBlob(record.id);
+      const { references: restoredRefs, missingKinds } = resolveServerHistoryReferences(
+        record.references,
+        items,
+      );
+      if (missingKinds.length) notify(t.restoreUploadMissing);
+      const source = URL.createObjectURL(blob);
+      restoredUrls.current.push(source);
+      setCustomPrompt({ text: record.prompt, references: referenceFingerprint(restoredRefs) });
+      setStyle('follow');
+      setExtra('');
+      setSize(record.size);
+      setQuality(record.quality as ImageConfig['quality']);
+      onRestore(
+        {
+          id: record.id,
+          createdAt: Date.parse(record.createdAt),
+          model: record.model,
+          size: record.size,
+          quality: record.quality as ImageConfig['quality'],
+          prompt: record.prompt,
+          references: restoredRefs,
+          image: blob,
+        },
+        restoredRefs,
+        source,
+      );
+      setHistoryOpen(false);
+    } catch {
+      setServerHistoryError(true);
+    }
+  }
   function run() {
     if (missing.length || !ready || !prompt.trim() || loading || characterLoading) return;
     onRun(references, prompt, { size, quality });
@@ -554,7 +710,7 @@ export function GenerationStudio({
           >
             <History size={16} />
             {t.history}
-            {history.length > 0 && <small>{history.length}</small>}
+            {(siteLoggedIn ? serverHistoryTotal : history.length) > 0 && <small>{siteLoggedIn ? serverHistoryTotal : history.length}</small>}
           </button>
           <button
             className={`secondary-button studio-config ${ready ? 'configured' : ''}`}
@@ -602,18 +758,18 @@ export function GenerationStudio({
                   className="studio-reference-slot"
                   key={kind}
                   onDragOver={(event) => {
-                    if (kind !== 'pose' && !loading) event.preventDefault();
+                    if (!loading) event.preventDefault();
                   }}
                   onDrop={(event) => {
                     event.preventDefault();
-                    if (kind !== 'pose' && !loading && event.dataTransfer.files[0]) {
+                    if (!loading && event.dataTransfer.files[0]) {
                       onUpload(event.dataTransfer.files[0], kind);
                       setCustomPrompt(null);
                     }
                   }}
                   onPaste={(event) => {
                     const file = event.clipboardData.files[0];
-                    if (kind !== 'pose' && !loading && file) {
+                    if (!loading && file) {
                       event.preventDefault();
                       onUpload(file, kind);
                       setCustomPrompt(null);
@@ -663,7 +819,7 @@ export function GenerationStudio({
                       </button>
                     )}
                   </div>
-                  {kind !== 'pose' && (
+                  {(
                     <>
                       {kind === 'character' && (
                         <input
@@ -688,12 +844,12 @@ export function GenerationStudio({
                         className="studio-upload-button"
                         disabled={loading || characterLoading}
                         onClick={() => {
-                          if (kind === 'costume') onOpenCostumeUpload();
-                          else fileInputs.current[kind]?.click();
+                          if (kind === 'character') fileInputs.current[kind]?.click();
+                          else onOpenExtractionUpload(kind);
                         }}
                       >
                         <ImagePlus size={12} />
-                        {kind === 'costume' ? t.uploadCostume : t.upload}
+                        {kind === 'costume' ? t.uploadCostume : kind === 'pose' ? t.uploadPose : t.upload}
                       </button>
                     </>
                   )}
@@ -706,6 +862,7 @@ export function GenerationStudio({
             <p className="custom-usage-notice">{copy[lang].customUsageNotice}</p>
           )}
           <p className="studio-upload-note">{t.costumeExtractionHint}</p>
+          <p className="studio-upload-note">{t.poseExtractionHint}</p>
           {characterError && (
             <p className="studio-inline-error" role="alert">
               {g[characterError as keyof typeof g] || characterError}
@@ -870,6 +1027,11 @@ export function GenerationStudio({
               {loading ? g.generating : t.generate}
               <ArrowRight size={15} />
             </button>
+            {service === 'site' && siteStats && (
+              <p className="studio-remaining" role="status">
+                {t.remainingToday} {siteStats.remaining}/{siteStats.dailyLimit} {t.times}
+              </p>
+            )}
             <p className="studio-settings-note">{ready ? t.keepWorking : t.settingsHint}</p>
           </div>
         </section>
@@ -1131,14 +1293,45 @@ export function GenerationStudio({
                 <X size={17} />
               </button>
             </div>
-            <p>{t.historyHint}</p>
-            {historyError && (
+            <p>{siteLoggedIn ? t.historyServerHint : t.historyHint}</p>
+            {siteLoggedIn && (
+              <div className="studio-history-tools">
+                <button
+                  className="secondary-button"
+                  onClick={() => void exportServerHistory().catch(() => setServerHistoryError(true))}
+                >
+                  <Download size={14} /> {t.historyExport}
+                </button>
+              </div>
+            )}
+            {(siteLoggedIn ? serverHistoryError : historyError) && (
               <p className="studio-inline-error" role="alert">
-                {t.historyFailed}
+                {siteLoggedIn ? t.historyServerFailed : t.historyFailed}
               </p>
             )}
             <div className="studio-history-grid">
-              {history.map((record) => (
+              {siteLoggedIn &&
+                serverHistory.map((record) => (
+                  <ServerHistoryThumbnail
+                    key={record.id}
+                    record={record}
+                    lang={lang}
+                    onRestore={() => {
+                      if (!loading) void restoreServer(record);
+                    }}
+                    onDelete={() => {
+                      void deleteServerHistory(record.id)
+                        .then(() => {
+                          setServerHistory((rows) => rows.filter((row) => row.id !== record.id));
+                          setServerHistoryTotal((total) => Math.max(0, total - 1));
+                          notify(t.historyDeleted);
+                        })
+                        .catch(() => setServerHistoryError(true));
+                    }}
+                  />
+                ))}
+              {!siteLoggedIn &&
+                history.map((record) => (
                 <HistoryThumbnail
                   key={record.id}
                   record={record}
@@ -1155,9 +1348,14 @@ export function GenerationStudio({
                       .catch(() => setHistoryError(true));
                   }}
                 />
-              ))}
+                ))}
             </div>
-            {!history.length && <p>{t.historyEmpty}</p>}
+            {siteLoggedIn && serverHistory.length < serverHistoryTotal && (
+              <button className="secondary-button" onClick={() => loadServerHistory(serverHistoryPage + 1, true)}>
+                {t.historyLoadMore} ({serverHistory.length}/{serverHistoryTotal})
+              </button>
+            )}
+            {!(siteLoggedIn ? serverHistory.length : history.length) && <p>{t.historyEmpty}</p>}
           </section>
         </Modal>
       )}

@@ -1,6 +1,23 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import sharp from 'sharp';
+import bcrypt from 'bcryptjs';
+import {
+  buildGeminiRequest,
+  mapGeminiError,
+  parseGeminiResult,
+  passwordMatches,
+  signSiteToken,
+  siteModel,
+  verifySiteToken,
+} from './site-provider.mjs';
+import { createHistoryStoreFromEnv } from './history-store.mjs';
+import { createReferenceLoader, ReferenceError } from './reference-loader.mjs';
+import { AssetStore, mergeCatalog } from './asset-store.mjs';
+import { createToolCaller, handleMcpMessage } from './mcp-core.mjs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
 
 const PORT = Number(process.env.PORT || 8788);
 const MAX_REQUEST_BYTES = 32 * 1024 * 1024;
@@ -12,19 +29,36 @@ const CONCURRENCY = Number(process.env.JOB_CONCURRENCY || 2);
 const JOB_TTL_MS = Number(process.env.JOB_TTL_MS || 60 * 60 * 1000);
 const RETRY_STATUSES = new Set([502, 503, 524]);
 const UPSTREAMS = {
-  site: 'https://atomflow.vip/v1/images/edits',
+  atomflow: 'https://atomflow.vip/v1/images/edits',
   api: 'https://api.atomflow.vip/v1/images/edits',
 };
+// route=site 为本站 Gemini（flow2api），其余 route 走 OpenAI 兼容上游。
+const FLOW2API_BASE = (process.env.FLOW2API_BASE_URL || 'http://127.0.0.1:38000').replace(/\/+$/, '');
+const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
+const SITE_PASSWORD = process.env.OPC_SITE_PASSWORD || '';
+const SITE_PASSWORD_BCRYPT = process.env.OPC_SITE_PASSWORD_BCRYPT || '';
+const AUTH_SECRET = process.env.OPC_AUTH_SECRET || '';
+const MCP_TOKEN = process.env.OPC_MCP_TOKEN || '';
 const REFERENCE_HOSTS = new Set(
   (
     process.env.REFERENCE_HOSTS ||
-    'ai-pose-gallery.pages.dev,ai-pose-depth-gallery.pages.dev,ai-costume-gallery.pages.dev,ai-costume-anime-gallery.pages.dev,ai-portrait-gallery.pages.dev,omilic.com,www.omilic.com'
+    'ai-pose-gallery.pages.dev,ai-pose-depth-gallery.pages.dev,ai-costume-gallery.pages.dev,ai-costume-anime-gallery.pages.dev,ai-portrait-gallery.pages.dev,omilic.com,www.omilic.com,hongye007.github.io'
   )
     .split(',')
     .map((host) => host.trim().toLowerCase())
     .filter(Boolean),
 );
 
+const DIST_DIR = process.env.OPC_DIST_DIR || '/opt/opc/dist';
+const store = createHistoryStoreFromEnv();
+const assetStore = new AssetStore({ dataDir: process.env.OPC_DATA_DIR || '/opt/opc/data' });
+const loadReference = createReferenceLoader({
+  hosts: REFERENCE_HOSTS,
+  distDir: DIST_DIR,
+  maxBytes: MAX_REMOTE_BYTES,
+  assetImage: (id) => assetStore.image(id),
+});
+store.cleanup();
 const jobs = new Map();
 const queue = [];
 let activeJobs = 0;
@@ -84,6 +118,11 @@ function authorized(job, token = '') {
   return supplied.length === job.tokenHash.length && timingSafeEqual(supplied, job.tokenHash);
 }
 
+function persistStatus(job, status, extra = {}) {
+  try { store.updateStatus(job.id, status, { attempt: job.attempt, ...extra }); }
+  catch (error) { console.log(JSON.stringify({ event: 'history_persist_failed', error: String(error?.message || error) })); }
+}
+
 function jobPayload(job) {
   const payload = {
     jobId: job.id,
@@ -95,49 +134,6 @@ function jobPayload(job) {
   if (job.status === 'succeeded') payload.result = job.result;
   if (job.status === 'failed') payload.error = job.error;
   return payload;
-}
-
-async function remoteBuffer(urlValue, signal) {
-  let url;
-  try {
-    url = new URL(urlValue);
-  } catch {
-    throw new ApiError(400, 'invalid_reference_url');
-  }
-  if (
-    url.protocol !== 'https:' ||
-    url.username ||
-    url.password ||
-    url.port ||
-    !REFERENCE_HOSTS.has(url.hostname.toLowerCase())
-  )
-    throw new ApiError(400, 'reference_host_not_allowed');
-
-  const response = await fetch(url, {
-    signal: AbortSignal.any([signal, AbortSignal.timeout(45_000)]),
-    redirect: 'error',
-    headers: { Accept: 'image/png,image/jpeg,image/webp' },
-  }).catch(() => {
-    throw new ApiError(502, 'reference_unavailable');
-  });
-  if (!response.ok) throw new ApiError(502, 'reference_unavailable', `HTTP ${response.status}`);
-  const declared = Number(response.headers.get('Content-Length') || 0);
-  if (declared > MAX_REMOTE_BYTES) throw new ApiError(413, 'reference_too_large');
-  if (!response.body) throw new ApiError(502, 'reference_unavailable');
-  const reader = response.body.getReader();
-  const chunks = [];
-  let size = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > MAX_REMOTE_BYTES) {
-      await reader.cancel();
-      throw new ApiError(413, 'reference_too_large');
-    }
-    chunks.push(Buffer.from(value));
-  }
-  return Buffer.concat(chunks);
 }
 
 async function normalizeImage(input) {
@@ -160,10 +156,16 @@ async function prepareReferences(job) {
   const output = [];
   for (const reference of job.references) {
     if (job.controller.signal.aborted) throw new ApiError(499, 'cancelled');
-    const input =
-      reference.type === 'url'
-        ? await remoteBuffer(reference.url, job.controller.signal)
-        : reference.buffer;
+    let input;
+    if (reference.type === 'url') {
+      try {
+        input = await loadReference(reference.url, job.controller.signal);
+      } catch (error) {
+        if (error instanceof ReferenceError)
+          throw new ApiError(error.status, error.code, error.detail);
+        throw error;
+      }
+    } else input = reference.buffer;
     output.push(await normalizeImage(input));
   }
   return output;
@@ -210,12 +212,53 @@ function wait(milliseconds, signal) {
   });
 }
 
+async function callSiteProvider(job, images) {
+  if (!GEMINI_API_KEY) throw new ApiError(503, 'provider_failed', '本站生图服务未配置凭据，请联系维护者。');
+  const model = siteModel();
+  const url = `${FLOW2API_BASE}/v1beta/models/${model}:generateContent`;
+  const body = JSON.stringify(buildGeminiRequest({ prompt: job.prompt, size: job.size, images }));
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    job.attempt = attempt;
+    job.status = attempt === 1 ? 'generating' : 'retrying';
+    job.updatedAt = Date.now();
+    persistStatus(job, 'generating');
+    let response;
+    try {
+      response = await fetch(url, {
+        method: 'POST',
+        signal: AbortSignal.any([job.controller.signal, AbortSignal.timeout(300_000)]),
+        redirect: 'error',
+        headers: { 'x-goog-api-key': GEMINI_API_KEY, 'Content-Type': 'application/json', Accept: 'application/json' },
+        body,
+      });
+    } catch (error) {
+      if (job.controller.signal.aborted) throw error;
+      response = { ok: false, status: 502, json: async () => null };
+    }
+    const payload = await response.json().catch(() => null);
+    if (response.ok) {
+      const result = parseGeminiResult(payload);
+      if (result) return result;
+      throw new ApiError(502, 'provider_failed', '上游 Gemini 没有返回图片，请稍后再试。');
+    }
+    const status = Number(response.status) || 502;
+    console.log(JSON.stringify({ event: 'site_provider_failed', status, attempt }));
+    // 503 多为 token 池空/风控冷却，立即重试无益，直接映射返回。
+    if (![502, 524].includes(status) || attempt === 3)
+      throw new ApiError(status, 'provider_failed', mapGeminiError(status, payload));
+    await wait(1_500 * 2 ** (attempt - 1) + Math.floor(Math.random() * 500), job.controller.signal);
+  }
+  throw new ApiError(502, 'provider_failed', mapGeminiError(502, null));
+}
+
 async function callProvider(job, images) {
+  if (job.route === 'site') return callSiteProvider(job, images);
   const upstream = UPSTREAMS[job.route];
   for (let attempt = 1; attempt <= 3; attempt++) {
     job.attempt = attempt;
     job.status = attempt === 1 ? 'generating' : 'retrying';
     job.updatedAt = Date.now();
+    persistStatus(job, 'generating');
     const form = new FormData();
     form.set('model', job.model);
     form.set('prompt', job.prompt);
@@ -257,13 +300,17 @@ async function runJob(job) {
   try {
     job.status = 'preparing';
     job.updatedAt = Date.now();
+    persistStatus(job, 'generating');
     const images = await prepareReferences(job);
     job.result = await callProvider(job, images);
     job.status = 'succeeded';
+    try { await store.saveResult(job.id, job.result); } catch { /* 历史落盘失败不影响本次结果 */ }
+    persistStatus(job, 'succeeded');
   } catch (error) {
     if (job.controller.signal.aborted) {
       job.status = 'failed';
       job.error = { message: 'cancelled', status: 499 };
+      persistStatus(job, 'cancelled', { errorCode: 'cancelled', errorDetail: '已取消生成。' });
     } else {
       const failure = error instanceof ApiError ? error : new ApiError(502, 'internal_error');
       job.status = 'failed';
@@ -272,6 +319,7 @@ async function runJob(job) {
         detail: failure.detail,
         status: failure.status,
       };
+      persistStatus(job, 'failed', { errorCode: failure.code, errorDetail: failure.detail || failure.code });
     }
   } finally {
     job.apiKey = '';
@@ -293,10 +341,58 @@ function drainQueue() {
   }
 }
 
+function bearerToken(request) {
+  const auth = request.headers.authorization || '';
+  return auth.startsWith('Bearer ') ? auth.slice(7) : '';
+}
+function tokenEquals(a, b) {
+  if (!a || !b) return false;
+  const ha = createHash('sha256').update(a).digest();
+  const hb = createHash('sha256').update(b).digest();
+  return timingSafeEqual(ha, hb);
+}
+// 站点登录 token 与 MCP token 均可访问 /api/*（MCP 工具走同一套额度/历史）。
+function requireSiteAuth(request) {
+  const token = bearerToken(request);
+  if (verifySiteToken(AUTH_SECRET, token) || tokenEquals(token, MCP_TOKEN)) return;
+  throw new ApiError(401, 'login_required', '请先登录本站后再生成。');
+}
+function requireMcpAuth(request) {
+  if (!MCP_TOKEN) throw new ApiError(503, 'mcp_unavailable', '远程 MCP 未配置 token。');
+  if (!tokenEquals(bearerToken(request), MCP_TOKEN))
+    throw new ApiError(401, 'mcp_unauthorized', 'MCP token 无效。');
+}
+
+const loginAttempts = new Map();
+async function login(request, response) {
+  const ip = String(request.headers['x-real-ip'] || request.socket.remoteAddress || '');
+  const now = Date.now();
+  const recent = (loginAttempts.get(ip) || []).filter((t) => now - t < 10 * 60 * 1000);
+  if (recent.length >= 10) throw new ApiError(429, 'too_many_attempts', '登录尝试过多，请稍后再试。');
+  const body = await readRequest(request);
+  let password = '';
+  try {
+    password = JSON.parse(body.toString('utf8'))?.password || '';
+  } catch {
+    throw new ApiError(400, 'invalid_request');
+  }
+  if ((!SITE_PASSWORD && !SITE_PASSWORD_BCRYPT) || !AUTH_SECRET)
+    throw new ApiError(503, 'login_unavailable', '本站登录未配置，请联系维护者。');
+  const passwordOk = SITE_PASSWORD_BCRYPT
+    ? typeof password === 'string' && password.length > 0 && bcrypt.compareSync(password, SITE_PASSWORD_BCRYPT)
+    : passwordMatches(SITE_PASSWORD, password);
+  if (!passwordOk) {
+    recent.push(now);
+    loginAttempts.set(ip, recent);
+    throw new ApiError(401, 'invalid_password', '站点密码不正确。');
+  }
+  loginAttempts.delete(ip);
+  json(response, 200, { token: signSiteToken(AUTH_SECRET), remaining: store.remaining(), dailyLimit: store.dailyLimit });
+}
+
 async function submitJob(request, response) {
   if (queue.length + activeJobs >= MAX_QUEUE) throw new ApiError(503, 'queue_full');
-  const auth = request.headers.authorization || '';
-  if (!/^Bearer [^\r\n]{1,8192}$/.test(auth)) throw new ApiError(401, 'missing_authorization');
+  requireSiteAuth(request);
   const contentType = request.headers['content-type'] || '';
   if (!/^multipart\/form-data;\s*boundary=/i.test(contentType))
     throw new ApiError(415, 'multipart_required');
@@ -310,7 +406,10 @@ async function submitJob(request, response) {
     throw new ApiError(400, 'invalid_multipart');
   });
   const route = textField(form, 'route', 10);
-  if (!(route in UPSTREAMS)) throw new ApiError(400, 'invalid_route');
+  if (route !== 'site' && !(route in UPSTREAMS)) throw new ApiError(400, 'invalid_route');
+  const providerKey = String(request.headers['x-provider-key'] || '');
+  if (route !== 'site' && !/^[^\r\n]{1,8192}$/.test(providerKey))
+    throw new ApiError(401, 'missing_provider_key', '请填写该服务的 API Key。');
   const model = textField(form, 'model', 100);
   const prompt = textField(form, 'prompt', 20_000);
   const size = textField(form, 'size', 30);
@@ -333,7 +432,7 @@ async function submitJob(request, response) {
     if (!entry || !['pose', 'costume', 'character'].includes(entry.kind))
       throw new ApiError(400, 'invalid_reference');
     if (entry.type === 'url' && typeof entry.url === 'string') {
-      references.push({ type: 'url', url: entry.url, kind: entry.kind });
+      references.push({ type: 'url', url: entry.url, kind: entry.kind, id: String(entry.id || '').slice(0, 200) });
       continue;
     }
     if (entry.type === 'upload' && typeof entry.field === 'string') {
@@ -344,6 +443,7 @@ async function submitJob(request, response) {
         type: 'upload',
         buffer: Buffer.from(new Uint8Array(await file.arrayBuffer())),
         kind: entry.kind,
+        id: String(entry.id || '').slice(0, 200),
       });
       continue;
     }
@@ -360,7 +460,7 @@ async function submitJob(request, response) {
     attempt: 0,
     createdAt: now,
     updatedAt: now,
-    apiKey: auth.slice(7),
+    apiKey: route === 'site' ? '' : providerKey,
     route,
     model,
     prompt,
@@ -369,21 +469,32 @@ async function submitJob(request, response) {
     references,
     controller: new AbortController(),
   };
+  if (route === 'site' && store.remaining() <= 0)
+    throw new ApiError(429, 'daily_limit_reached', `今日本站生成额度已用完（每日 ${store.dailyLimit} 次），请明天再试或切换 OpenWego 免费生成。`);
+  store.insert({
+    id, route, model: route === 'site' ? siteModel() : model, prompt, size, quality,
+    refs: references.map((r) => ({ kind: r.kind, id: r.id || '', type: r.type })),
+    createdAt: now,
+  });
   jobs.set(id, job);
   queue.push(job);
   drainQueue();
-  json(response, 202, { jobId: id, jobToken: token, status: 'queued' });
+  json(response, 202, { jobId: id, jobToken: token, status: 'queued', remaining: store.remaining() });
 }
 
 function jobRoute(request, response, id) {
+  requireSiteAuth(request);
   const job = jobs.get(id);
   if (!job || !authorized(job, request.headers['x-job-token'] || ''))
     throw new ApiError(404, 'job_not_found');
   if (request.method === 'GET') return json(response, 200, jobPayload(job));
   if (request.method === 'DELETE') {
-    job.controller.abort();
-    job.status = 'failed';
-    job.error = { message: 'cancelled', status: 499 };
+    if (!['succeeded', 'failed'].includes(job.status)) {
+      job.controller.abort();
+      job.status = 'failed';
+      job.error = { message: 'cancelled', status: 499 };
+      persistStatus(job, 'cancelled', { errorCode: 'cancelled', errorDetail: '已取消生成。' });
+    }
     job.apiKey = '';
     job.updatedAt = Date.now();
     return json(response, 202, jobPayload(job));
@@ -391,13 +502,269 @@ function jobRoute(request, response, id) {
   throw new ApiError(405, 'method_not_allowed');
 }
 
+// --- MCP 素材库 + catalog 合并 + 远程 MCP ---
+async function readJsonBody(request) {
+  const body = await readRequest(request);
+  try { return JSON.parse(body.toString('utf8') || '{}'); }
+  catch { throw new ApiError(400, 'invalid_json'); }
+}
+
+function isPrivateHost(hostname) {
+  const host = hostname.toLowerCase();
+  if (host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) return true;
+  const v4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (v4) {
+    const a = Number(v4[1]);
+    const b = Number(v4[2]);
+    return a === 10 || a === 127 || a === 0 || (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) || (a === 169 && b === 254) || a >= 224;
+  }
+  return host.includes(':'); // IPv6 字面量一律拒绝，防 SSRF
+}
+
+async function fetchAssetImage(urlValue) {
+  let url;
+  try { url = new URL(urlValue); } catch { throw new ApiError(400, 'invalid_image_url'); }
+  if (url.protocol !== 'https:' || url.username || url.password || isPrivateHost(url.hostname))
+    throw new ApiError(400, 'invalid_image_url', '素材图片 URL 必须是公网 https 地址。');
+  const response = await fetch(url, {
+    signal: AbortSignal.timeout(45_000), redirect: 'follow',
+    headers: { Accept: 'image/png,image/jpeg,image/webp' },
+  }).catch(() => { throw new ApiError(502, 'image_unavailable', '素材图片下载失败。'); });
+  if (!response.ok) throw new ApiError(502, 'image_unavailable', `素材图片下载失败 HTTP ${response.status}`);
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (!bytes.length || bytes.length > MAX_UPLOAD_BYTES)
+    throw new ApiError(413, 'image_too_large', '素材图片为空或超过 10MB。');
+  return bytes;
+}
+
+async function validateAssetImage(bytes) {
+  try {
+    const metadata = await sharp(bytes, { animated: false, limitInputPixels: 40_000_000 }).metadata();
+    const mime = { png: 'image/png', jpeg: 'image/jpeg', webp: 'image/webp' }[metadata.format];
+    if (!mime || !metadata.width || !metadata.height) throw new Error('unsupported');
+    return { bytes, mime, width: metadata.width, height: metadata.height };
+  } catch {
+    throw new ApiError(400, 'invalid_image', '只支持 PNG、JPG、WebP 图片。');
+  }
+}
+
+async function assetImageFromBody(body) {
+  if (body.image_base64) {
+    const bytes = Buffer.from(String(body.image_base64).replace(/^data:[^;]+;base64,/, ''), 'base64');
+    if (!bytes.length || bytes.length > MAX_UPLOAD_BYTES)
+      throw new ApiError(413, 'image_too_large', '素材图片为空或超过 10MB。');
+    return validateAssetImage(bytes);
+  }
+  if (body.image_url) return validateAssetImage(await fetchAssetImage(body.image_url));
+  return null;
+}
+
+function logAsset(action, id) {
+  console.log(JSON.stringify({ event: 'asset_write', action, id, at: new Date().toISOString() }));
+}
+
+const catalogCache = new Map();
+function mergedCatalog(name) {
+  const preview = name === 'catalog-preview.json';
+  const file = join(DIST_DIR, 'data', name);
+  if (!existsSync(file)) throw new ApiError(404, 'catalog_not_found');
+  const mtime = statSync(file).mtimeMs;
+  const key = `${name}:${mtime}:${assetStore.version}`;
+  const cached = catalogCache.get(name);
+  if (cached?.key === key) return cached;
+  const base = JSON.parse(readFileSync(file, 'utf8'));
+  const merged = mergeCatalog(base, assetStore.enabledAssets(), { preview });
+  const body = Buffer.from(JSON.stringify(merged));
+  const entry = {
+    key, body, gz: gzipSync(body),
+    etag: `"${createHash('sha256').update(key).digest('hex').slice(0, 16)}"`,
+  };
+  catalogCache.set(name, entry);
+  return entry;
+}
+
+function serveCatalog(request, response, name) {
+  const entry = mergedCatalog(name);
+  if (request.headers['if-none-match'] === entry.etag) {
+    response.writeHead(304, { ETag: entry.etag, 'Cache-Control': 'no-cache' });
+    return response.end();
+  }
+  const useGzip = /\bgzip\b/.test(request.headers['accept-encoding'] || '');
+  response.writeHead(200, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': useGzip ? entry.gz.length : entry.body.length,
+    ...(useGzip ? { 'Content-Encoding': 'gzip' } : {}),
+    ETag: entry.etag,
+    'Cache-Control': 'no-cache',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  return response.end(useGzip ? entry.gz : entry.body);
+}
+
+async function assetsRoute(request, response, url) {
+  requireSiteAuth(request);
+  if (request.method === 'GET' && url.pathname === '/api/assets') {
+    return json(response, 200, {
+      items: assetStore.list({
+        kind: url.searchParams.get('kind') || undefined,
+        keyword: url.searchParams.get('keyword') || undefined,
+      }),
+    });
+  }
+  if (request.method === 'POST' && url.pathname === '/api/assets') {
+    const body = await readJsonBody(request);
+    const image = await assetImageFromBody(body);
+    if (!image) throw new ApiError(400, 'image_required', '缺少素材图片（image_url 或 image_base64）。');
+    let asset;
+    try {
+      asset = assetStore.add({
+        kind: body.kind, title: body.title, titleEn: body.title_en,
+        keywords: body.keywords, keywordsEn: body.keywords_en,
+        category: body.category, tags: body.tags, image,
+      });
+    } catch (error) {
+      throw new ApiError(400, error.message || 'invalid_asset');
+    }
+    logAsset('add', asset.id);
+    return json(response, 201, asset);
+  }
+  const match = url.pathname.match(/^\/api\/assets\/(mcp-[0-9a-f-]{36})$/);
+  if (!match) throw new ApiError(404, 'asset_not_found', '素材不存在。');
+  const id = match[1];
+  if (request.method === 'GET') {
+    const asset = assetStore.get(id);
+    if (!asset) throw new ApiError(404, 'asset_not_found', '素材不存在。');
+    return json(response, 200, asset);
+  }
+  if (request.method === 'PATCH') {
+    const body = await readJsonBody(request);
+    const image = await assetImageFromBody(body);
+    let asset;
+    try {
+      asset = assetStore.update(id, {
+        title: body.title, titleEn: body.title_en, keywords: body.keywords,
+        keywordsEn: body.keywords_en, category: body.category, tags: body.tags,
+        enabled: body.enabled, ...(image ? { image } : {}),
+      });
+    } catch (error) {
+      throw new ApiError(400, error.message || 'invalid_asset');
+    }
+    if (!asset) throw new ApiError(404, 'asset_not_found', '素材不存在。');
+    logAsset('update', id);
+    return json(response, 200, asset);
+  }
+  if (request.method === 'DELETE') {
+    const asset = assetStore.remove(id);
+    if (!asset) throw new ApiError(404, 'asset_not_found', '素材不存在。');
+    logAsset('remove', id);
+    return json(response, 200, { ...asset, removed: true, note: '已下架（软删），可用 update_asset enabled=true 恢复。' });
+  }
+  throw new ApiError(405, 'method_not_allowed');
+}
+
+async function mcpRoute(request, response) {
+  requireMcpAuth(request);
+  if (request.method !== 'POST')
+    throw new ApiError(405, 'method_not_allowed', '远程 MCP 只接受 POST JSON-RPC。');
+  const body = await readJsonBody(request);
+  // 工具核心以 HTTP 客户端方式回调本机 API，鉴权用同一 MCP token；不允许本地路径。
+  const caller = createToolCaller({
+    baseUrl: `http://127.0.0.1:${PORT}`,
+    displayBaseUrl: `${request.headers['x-forwarded-proto'] || 'http'}://${request.headers.host || '127.0.0.1'}`,
+    token: MCP_TOKEN,
+    allowLocalFiles: false,
+  });
+  const messages = Array.isArray(body) ? body : [body];
+  const replies = [];
+  for (const message of messages) {
+    const reply = await handleMcpMessage(message, caller);
+    if (reply) replies.push(reply);
+  }
+  if (!replies.length) {
+    response.writeHead(202, { 'Cache-Control': 'no-store' });
+    return response.end();
+  }
+  return json(response, 200, Array.isArray(body) ? replies : replies[0]);
+}
+
 const server = createServer(async (request, response) => {
   try {
     const url = new URL(request.url || '/', 'http://localhost');
     if (request.method === 'GET' && ['/healthz', '/api/healthz'].includes(url.pathname))
       return json(response, 200, { ok: true, queue: queue.length, active: activeJobs });
+    if (request.method === 'POST' && url.pathname === '/api/login')
+      return await login(request, response);
     if (request.method === 'POST' && url.pathname === '/api/jobs')
       return await submitJob(request, response);
+    if (request.method === 'GET' && url.pathname === '/api/stats') {
+      requireSiteAuth(request);
+      return json(response, 200, store.stats());
+    }
+    if (request.method === 'GET' && url.pathname === '/api/history/export') {
+      requireSiteAuth(request);
+      return json(response, 200, store.exportAll());
+    }
+    if (request.method === 'GET' && url.pathname === '/api/history') {
+      requireSiteAuth(request);
+      return json(response, 200, store.list({
+        page: Number(url.searchParams.get('page') || 1),
+        limit: Number(url.searchParams.get('limit') || 20),
+      }));
+    }
+    const historyMatch = url.pathname.match(/^\/api\/history\/([0-9a-f-]{36})(\/image)?$/i);
+    if (historyMatch) {
+      requireSiteAuth(request);
+      const [, historyId, imageSuffix] = historyMatch;
+      if (request.method === 'GET' && imageSuffix) {
+        const image = store.image(historyId);
+        if (!image) throw new ApiError(404, 'history_image_not_found', '历史图片不存在。');
+        if (image.url) {
+          response.writeHead(302, { Location: image.url, 'Cache-Control': 'private, no-store' });
+          return response.end();
+        }
+        response.writeHead(200, {
+          'Content-Type': image.mime,
+          'Content-Length': image.bytes.length,
+          'Cache-Control': 'private, max-age=3600',
+          'X-Content-Type-Options': 'nosniff',
+        });
+        return response.end(image.bytes);
+      }
+      if (request.method === 'DELETE' && !imageSuffix) {
+        if (!store.delete(historyId)) throw new ApiError(404, 'history_not_found', '历史记录不存在。');
+        return json(response, 200, { ok: true });
+      }
+      throw new ApiError(405, 'method_not_allowed');
+    }
+    if (url.pathname === '/mcp') return await mcpRoute(request, response);
+    if (request.method === 'GET' && url.pathname === '/data/catalog.json')
+      return serveCatalog(request, response, 'catalog.json');
+    if (request.method === 'GET' && url.pathname === '/data/catalog-preview.json')
+      return serveCatalog(request, response, 'catalog-preview.json');
+    const assetImageMatch = url.pathname.match(/^\/api\/assets\/(mcp-[0-9a-f-]{36})\/image$/);
+    if (request.method === 'GET' && assetImageMatch) {
+      const image = assetStore.image(assetImageMatch[1]);
+      let allowed = Boolean(image?.enabled);
+      if (image && !allowed) { try { requireSiteAuth(request); allowed = true; } catch { allowed = false; } }
+      if (!image || !allowed)
+        throw new ApiError(404, 'asset_image_not_found', '素材图片不存在。');
+      response.writeHead(200, {
+        'Content-Type': image.mime,
+        'Content-Length': image.bytes.length,
+        'Cache-Control': image.enabled ? 'public, max-age=3600' : 'private, no-store',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      return response.end(image.bytes);
+    }
+    if (url.pathname.startsWith('/api/assets')) return await assetsRoute(request, response, url);
+    const historyOneMatch = url.pathname.match(/^\/api\/history\/([0-9a-f-]{36})$/i);
+    if (request.method === 'GET' && historyOneMatch) {
+      requireSiteAuth(request);
+      const row = store.get(historyOneMatch[1]);
+      if (!row) throw new ApiError(404, 'history_not_found', '历史记录不存在。');
+      return json(response, 200, store.rowToItem(row));
+    }
     const match = url.pathname.match(/^\/api\/jobs\/([0-9a-f-]{36})$/i);
     if (match) return jobRoute(request, response, match[1]);
     throw new ApiError(404, 'not_found');
@@ -409,11 +776,13 @@ const server = createServer(async (request, response) => {
   }
 });
 
-server.requestTimeout = 45_000;
+server.requestTimeout = 330_000; // MCP wait 轮询长生成
 server.headersTimeout = 15_000;
 server.listen(PORT, '127.0.0.1', () => {
   console.log(JSON.stringify({ event: 'server_started', port: PORT }));
 });
+
+setInterval(() => { try { store.cleanup(); } catch { /* 清理失败下轮再试 */ } }, 24 * 60 * 60 * 1000).unref();
 
 setInterval(() => {
   const cutoff = Date.now() - JOB_TTL_MS;

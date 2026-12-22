@@ -5449,3 +5449,11 @@ dialog::backdrop {
   height: 16px;
   accent-color: #4856ca;
 }
+
+/* 阶段3：服务端历史/用量 */
+.site-stats-panel { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 8px; padding: 10px 12px; border: 1px solid var(--border, #ddd); border-radius: 10px; font-size: 13px; }
+.site-stats-panel strong { width: 100%; }
+.studio-remaining { margin: 6px 0 0; font-size: 13px; opacity: .85; }
+.studio-history-tools { display: flex; gap: 8px; margin: 8px 0; }
+.studio-history-placeholder { display: grid; place-items: center; min-height: 120px; opacity: .7; }
+.studio-history-error { color: #c0392b; white-space: normal; }

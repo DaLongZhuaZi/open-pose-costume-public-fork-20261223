@@ -2,7 +2,7 @@ import { readImageResponse } from './image-diagnostics';
 import type { Kind, Lang, Reference, Variant } from './types';
 import { isDepthVariant, poseDepthOrigin } from './pose-depth';
 import { isLocalReferenceAsset } from './custom-assets';
-import { imageRequestEndpoint } from './image-transport';
+import { atomflowRoute, imageRequestEndpoint } from './image-transport';
 import { generateWithJobApi } from './image-job-transport';
 
 export interface ImageConfig {
@@ -13,7 +13,7 @@ export interface ImageConfig {
   quality: 'auto' | 'low' | 'medium' | 'high';
   rememberKey: boolean;
 }
-export type ImageService = 'openwego' | 'atomflow';
+export type ImageService = 'site' | 'openwego' | 'atomflow';
 export interface ImageConfigState {
   activeService: ImageService;
   configs: Record<ImageService, ImageConfig>;
@@ -27,7 +27,7 @@ export interface GalleryImageReference extends ReferenceDetails {
   kind: Kind;
 }
 export interface UploadedImageReference extends ReferenceDetails {
-  kind: 'character' | 'costume';
+  kind: Kind;
   file: File;
 }
 export type ImageReference = GalleryImageReference | UploadedImageReference;
@@ -46,10 +46,41 @@ export interface GenerationJob {
 const SETTINGS_KEY = 'opc-image-settings';
 const SESSION_KEY = 'opc-image-session-key';
 const SESSION_KEYS: Record<ImageService, string> = {
+  site: 'opc-image-session-key-site',
   openwego: 'opc-image-session-key-openwego',
   atomflow: 'opc-image-session-key-atomflow',
 };
+export const SITE_TOKEN_KEY = 'opc-site-token';
+export const SITE_BASE_URL = 'https://opc-site.local';
+export function getSiteToken(): string {
+  try { return localStorage.getItem(SITE_TOKEN_KEY) || ''; } catch { return ''; }
+}
+export function setSiteToken(token: string) {
+  try {
+    if (token) localStorage.setItem(SITE_TOKEN_KEY, token);
+    else localStorage.removeItem(SITE_TOKEN_KEY);
+  } catch { /* storage unavailable */ }
+}
+export async function loginSite(password: string): Promise<string> {
+  const base = (import.meta.env.VITE_IMAGE_JOB_API_URL || '/api').replace(/\/+$/, '');
+  const response = await fetch(`${base}/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password }),
+  });
+  const payload = await response.json().catch(() => null);
+  if (!response.ok || typeof payload?.token !== 'string')
+    throw new ImageGenerationError('providerFailed', payload?.error?.detail || `HTTP ${response.status}`);
+  setSiteToken(payload.token);
+  return payload.token;
+}
 export const imageServicePresets = {
+  site: {
+    baseUrl: SITE_BASE_URL,
+    model: 'nano-banana-3',
+    size: '1024x1536',
+    quality: 'auto',
+  },
   openwego: {
     baseUrl: 'https://openwego.com',
     model: 'open-image-v2',
@@ -119,6 +150,7 @@ export function normalizeImageConfig(config: ImageConfig): ImageConfig {
 export function imageServiceForConfig(config: ImageConfig): ImageService {
   try {
     const endpoint = imageEndpoint(config.baseUrl);
+    if (new URL(endpoint).hostname === 'opc-site.local') return 'site';
     if (endpoint === 'https://openwego.com/v1/images/edits') return 'openwego';
     return 'atomflow';
   } catch {
@@ -175,10 +207,13 @@ export function loadImageConfigState(): ImageConfigState {
     const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null');
     if (saved?.version === 2 && saved.services && typeof saved.services === 'object') {
       const activeService: ImageService =
-        saved.activeService === 'atomflow' ? 'atomflow' : 'openwego';
+        saved.activeService === 'atomflow' || saved.activeService === 'openwego'
+          ? saved.activeService
+          : 'site';
       return {
         activeService,
         configs: {
+          site: configFromStorage('site', saved.services.site),
           openwego: configFromStorage('openwego', saved.services.openwego),
           atomflow: configFromStorage('atomflow', saved.services.atomflow),
         },
@@ -186,8 +221,9 @@ export function loadImageConfigState(): ImageConfigState {
     }
     if (!saved || typeof saved.baseUrl !== 'string' || typeof saved.model !== 'string') {
       return {
-        activeService: 'openwego',
+        activeService: 'site',
         configs: {
+          site: defaultConfigForService('site'),
           openwego: defaultConfigForService('openwego'),
           atomflow: defaultConfigForService('atomflow'),
         },
@@ -196,6 +232,7 @@ export function loadImageConfigState(): ImageConfigState {
     const activeService = imageServiceForConfig({ ...defaultImageConfig, ...saved });
     const legacySessionKey = sessionStorage.getItem(SESSION_KEY) || '';
     const configs = {
+      site: defaultConfigForService('site'),
       openwego: defaultConfigForService('openwego'),
       atomflow: defaultConfigForService('atomflow'),
     };
@@ -203,8 +240,9 @@ export function loadImageConfigState(): ImageConfigState {
     return { activeService, configs };
   } catch {
     return {
-      activeService: 'openwego',
+      activeService: 'site',
       configs: {
+        site: defaultConfigForService('site'),
         openwego: defaultConfigForService('openwego'),
         atomflow: defaultConfigForService('atomflow'),
       },
@@ -223,7 +261,7 @@ export function saveImageConfigState(
 ): ImageConfig {
   normalizeImageConfig(configs[activeService]);
   const normalized = Object.fromEntries(
-    (['openwego', 'atomflow'] as const).map((service) => {
+    (['site', 'openwego', 'atomflow'] as const).map((service) => {
       const apiKey = configs[service].apiKey.trim();
       const valid = normalizeImageConfig({
         ...configs[service],
@@ -233,13 +271,13 @@ export function saveImageConfigState(
     }),
   ) as Record<ImageService, ImageConfig>;
   const services = Object.fromEntries(
-    (['openwego', 'atomflow'] as const).map((service) => {
+    (['site', 'openwego', 'atomflow'] as const).map((service) => {
       const { apiKey, ...settings } = normalized[service];
       return [service, { ...settings, ...(settings.rememberKey && apiKey ? { apiKey } : {}) }];
     }),
   );
   localStorage.setItem(SETTINGS_KEY, JSON.stringify({ version: 2, activeService, services }));
-  for (const service of ['openwego', 'atomflow'] as const) {
+  for (const service of ['site', 'openwego', 'atomflow'] as const) {
     const config = normalized[service];
     if (config.rememberKey || !config.apiKey) sessionStorage.removeItem(SESSION_KEYS[service]);
     else sessionStorage.setItem(SESSION_KEYS[service], config.apiKey);
@@ -258,8 +296,10 @@ export function saveImageConfig(config: ImageConfig): ImageConfig {
 export function clearImageConfig() {
   localStorage.removeItem(SETTINGS_KEY);
   sessionStorage.removeItem(SESSION_KEY);
+  sessionStorage.removeItem(SESSION_KEYS.site);
   sessionStorage.removeItem(SESSION_KEYS.openwego);
   sessionStorage.removeItem(SESSION_KEYS.atomflow);
+  setSiteToken('');
 }
 
 export function referencePrompt(references: ImageReference[], lang: Lang): string {
@@ -306,6 +346,13 @@ export function referencePrompt(references: ImageReference[], lang: Lang): strin
     : `Create a finished character illustration from the attached references. Follow the pose and balance of the pose reference and the garment and material details of the costume reference. Keep the character fully clothed, with a simple background and no text or watermark.\n${details}\n${output}`;
 }
 
+export function generationErrorCodeForStatus(status: number, detail = ''): string {
+  if (detail.includes('reference_host_not_allowed')) return 'referenceHostNotAllowed';
+  if (status === 400) return 'safetyReviewFailed';
+  if (status === 403) return 'accessDenied';
+  return 'providerFailed';
+}
+
 export class ImageGenerationError extends Error {
   constructor(
     public code: string,
@@ -317,7 +364,7 @@ export class ImageGenerationError extends Error {
 
 export async function validateReferenceFile(
   file: File,
-  kind: 'character' | 'costume',
+  kind: Kind,
 ): Promise<void> {
   if (file.size > 10 * 1024 * 1024) throw new ImageGenerationError(`${kind}TooLarge`);
   const bytes = new Uint8Array(await file.slice(0, 12).arrayBuffer());
@@ -402,6 +449,12 @@ export async function generateReferenceImage(
     });
     for (const reference of references)
       if ('file' in reference) await validateReferenceFile(reference.file, reference.kind);
+    const service = imageServiceForConfig(valid);
+    const siteToken = getSiteToken() || (service === 'site' ? valid.apiKey : '');
+    if (service === 'site' && (!jobApiUrl.trim() || !siteToken))
+      throw new ImageGenerationError('providerFailed', '请先在生图设置中登录本站后再生成。');
+    if (service === 'atomflow' && jobApiUrl.trim() && atomflowRoute(imageEndpoint(valid.baseUrl)) && !siteToken)
+      throw new ImageGenerationError('providerFailed', '请先在生图设置中登录本站后再生成。');
     const jobResult = await generateWithJobApi(
       jobApiUrl,
       valid,
@@ -409,6 +462,9 @@ export async function generateReferenceImage(
       references,
       prompt,
       combined,
+      service === 'site'
+        ? { route: 'site', authToken: siteToken }
+        : { authToken: siteToken, providerKey: valid.apiKey },
     ).catch((error) => {
       if (combined.aborted) throw error;
       const status = Number((error as { jobStatus?: unknown })?.jobStatus) || 0;
@@ -419,7 +475,7 @@ export async function generateReferenceImage(
         throw new ImageGenerationError('accessDenied', `HTTP 403${detail ? ` · ${detail}` : ''}`);
       if (status === 400)
         throw new ImageGenerationError(
-          'safetyReviewFailed',
+          generationErrorCodeForStatus(status, detail),
           `HTTP 400${detail ? ` · ${detail}` : ''}`,
         );
       if (status === 401)
@@ -429,6 +485,8 @@ export async function generateReferenceImage(
         );
       throw new ImageGenerationError('networkFailed', detail);
     });
+    if (service === 'site' && !jobResult)
+      throw new ImageGenerationError('providerFailed', '本站生图通道不可用，请稍后再试。');
     if (jobResult)
       return imageResult(
         jobResult.startsWith('data:')
@@ -493,11 +551,7 @@ export async function generateReferenceImage(
     if (!response.ok || payload?.error) {
       const message = typeof payload?.error?.message === 'string' ? payload.error.message : '';
       throw new ImageGenerationError(
-        response.status === 400
-          ? 'safetyReviewFailed'
-          : response.status === 403
-            ? 'accessDenied'
-            : 'providerFailed',
+        generationErrorCodeForStatus(response.status, message),
         diagnostic ||
           `HTTP ${response.status}${message ? ` · ${safeMessage(message, valid.apiKey)}` : ''}`,
       );

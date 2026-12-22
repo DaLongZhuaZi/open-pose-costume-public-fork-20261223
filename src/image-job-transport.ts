@@ -33,6 +33,12 @@ function safeDetail(value: unknown): string {
   return typeof value === 'string' ? value.replace(/[\u0000-\u001f]/g, ' ').slice(0, 350) : '';
 }
 
+export interface JobApiOptions {
+  route?: string;
+  authToken?: string;
+  providerKey?: string;
+}
+
 export async function generateWithJobApi(
   apiUrl: string,
   config: ImageConfig,
@@ -40,9 +46,12 @@ export async function generateWithJobApi(
   references: ImageReference[],
   prompt: string,
   signal: AbortSignal,
+  options: JobApiOptions = {},
 ): Promise<string | null> {
-  const route = atomflowRoute(endpoint);
+  const legacy = atomflowRoute(endpoint);
+  const route = options.route || (legacy === 'site' ? 'atomflow' : legacy);
   if (!route || !apiUrl.trim()) return null;
+  const authToken = options.authToken || config.apiKey;
 
   const base = jobApiBase(apiUrl);
   const form = new FormData();
@@ -76,10 +85,13 @@ export async function generateWithJobApi(
     method: 'POST',
     signal,
     credentials: 'omit',
-    headers: { Authorization: `Bearer ${config.apiKey}` },
+    headers: {
+      Authorization: `Bearer ${authToken}`,
+      ...(options.providerKey ? { 'X-Provider-Key': options.providerKey } : {}),
+    },
     body: form,
   });
-  const { payload: submission, diagnostic: submissionDiagnostic } = await readImageResponse(submitted, 'job-submit', `${base}/jobs`, config.apiKey);
+  const { payload: submission, diagnostic: submissionDiagnostic } = await readImageResponse(submitted, 'job-submit', `${base}/jobs`, options.providerKey || authToken);
   if (!submitted.ok) {
     const detail = safeDetail(submission?.error?.detail || submission?.error?.message);
     throw Object.assign(new Error(detail), { jobStatus: submitted.status, diagnostic: submissionDiagnostic });
@@ -92,7 +104,7 @@ export async function generateWithJobApi(
     void fetch(`${base}/jobs/${encodeURIComponent(jobId)}`, {
       method: 'DELETE',
       credentials: 'omit',
-      headers: { 'X-Job-Token': jobToken },
+      headers: { 'X-Job-Token': jobToken, Authorization: `Bearer ${authToken}` },
       keepalive: true,
     }).catch(() => undefined);
   };
@@ -104,9 +116,9 @@ export async function generateWithJobApi(
         signal,
         credentials: 'omit',
         cache: 'no-store',
-        headers: { 'X-Job-Token': jobToken },
+        headers: { 'X-Job-Token': jobToken, Authorization: `Bearer ${authToken}` },
       });
-      const { payload, diagnostic } = await readImageResponse(response, 'job-poll', `${base}/jobs/[job-id]`, config.apiKey);
+      const { payload, diagnostic } = await readImageResponse(response, 'job-poll', `${base}/jobs/[job-id]`, options.providerKey || authToken);
       const job = payload as JobStatus | null;
       if (!response.ok) {
         const detail = safeDetail(job?.error?.detail || job?.error?.message);

@@ -15,9 +15,11 @@
     "worker:check": "npm run worker:types && tsc -p worker/tsconfig.json && wrangler deploy --config worker/wrangler.jsonc --dry-run",
     "worker:dev": "wrangler dev --config worker/wrangler.jsonc --port 8787",
     "worker:deploy": "wrangler deploy --config worker/wrangler.jsonc",
-    "server:start": "node server/index.mjs"
+    "server:start": "node server/index.mjs",
+    "mcp": "node mcp/server.mjs"
   },
   "dependencies": {
+    "bcryptjs": "^3.0.3",
     "fflate": "^0.8.3",
     "lucide-react": "^0.468.0",
     "react": "^19.2.0",
