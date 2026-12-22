@@ -1,9 +1,13 @@
 // 一图解析：三路（服装/姿势/身材描述）独立状态机纯逻辑，供 UI 与单测共用。
 export type AnalysisLaneKey = 'costume' | 'pose' | 'description';
 export type AnalysisLaneStatus = 'idle' | 'running' | 'success' | 'error';
+// 本站提取串行执行：queued=排队中，generating/preparing=执行中，retrying=自动重试中。
+export type AnalysisLanePhase = '' | 'queued' | 'preparing' | 'generating' | 'retrying';
 
 export interface AnalysisLane {
   status: AnalysisLaneStatus;
+  phase: AnalysisLanePhase;
+  queuePosition: number;
   error: string;
   savedId: string;
   saving: boolean;
@@ -27,6 +31,8 @@ export const ANALYSIS_SAVE_TARGET: Record<
 
 const idleLane = (): AnalysisLane => ({
   status: 'idle',
+  phase: '',
+  queuePosition: 0,
   error: '',
   savedId: '',
   saving: false,
@@ -45,6 +51,8 @@ function patch(lanes: AnalysisLanes, key: AnalysisLaneKey, next: Partial<Analysi
 export function laneStarted(lanes: AnalysisLanes, key: AnalysisLaneKey, now = Date.now()): AnalysisLanes {
   return patch(lanes, key, {
     status: 'running',
+    phase: '',
+    queuePosition: 0,
     error: '',
     savedId: '',
     saving: false,
@@ -53,8 +61,18 @@ export function laneStarted(lanes: AnalysisLanes, key: AnalysisLaneKey, now = Da
   });
 }
 
+export function lanePhase(
+  lanes: AnalysisLanes,
+  key: AnalysisLaneKey,
+  phase: string,
+  queuePosition = 0,
+): AnalysisLanes {
+  if (!['queued', 'preparing', 'generating', 'retrying'].includes(phase)) return lanes;
+  return patch(lanes, key, { phase: phase as AnalysisLanePhase, queuePosition });
+}
+
 export function laneSucceeded(lanes: AnalysisLanes, key: AnalysisLaneKey, now = Date.now()): AnalysisLanes {
-  return patch(lanes, key, { status: 'success', error: '', finishedAt: now });
+  return patch(lanes, key, { status: 'success', phase: '', queuePosition: 0, error: '', finishedAt: now });
 }
 
 export function laneFailed(
@@ -63,7 +81,7 @@ export function laneFailed(
   error: string,
   now = Date.now(),
 ): AnalysisLanes {
-  return patch(lanes, key, { status: 'error', error, finishedAt: now });
+  return patch(lanes, key, { status: 'error', phase: '', queuePosition: 0, error, finishedAt: now });
 }
 
 export function laneSaving(lanes: AnalysisLanes, key: AnalysisLaneKey, saving: boolean): AnalysisLanes {

@@ -17,6 +17,7 @@ import { DescriptionStore } from './description-store.mjs';
 import { analyzeImage, DescribeError } from './describe-provider.mjs';
 import { createToolCaller, handleMcpMessage } from './mcp-core.mjs';
 import { sanitizeUpstreamDetail, upstreamErrorDetail } from './upstream-error.mjs';
+import { createSiteGate, GateError, isCaptchaQueueTimeout } from './site-gate.mjs';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
@@ -28,6 +29,10 @@ const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 const MAX_REFERENCES = 8;
 const MAX_QUEUE = Number(process.env.MAX_QUEUE || 100);
 const CONCURRENCY = Number(process.env.JOB_CONCURRENCY || 2);
+// flow2api captcha 队列不支持并发：route=site 上游调用串行（闸门=1），其余排队。
+const SITE_QUEUE_TIMEOUT_MS = Number(process.env.OPC_SITE_QUEUE_TIMEOUT_MS || 10 * 60 * 1000);
+const CAPTCHA_RETRY_DELAY_MS = Number(process.env.OPC_CAPTCHA_RETRY_DELAY_MS || 5_000);
+const siteGate = createSiteGate({ maxConcurrent: 1, queueTimeoutMs: SITE_QUEUE_TIMEOUT_MS });
 const JOB_TTL_MS = Number(process.env.JOB_TTL_MS || 60 * 60 * 1000);
 const RETRY_STATUSES = new Set([502, 503, 524]);
 const UPSTREAMS = {
@@ -69,6 +74,7 @@ store.cleanup();
 const jobs = new Map();
 const queue = [];
 let activeJobs = 0;
+let activeAtomflow = 0;
 
 // source: 'site' 为本站本地错误；'flow2api'/'atomflow' 为上游错误，detail 为上游原文（已脱敏）。
 class ApiError extends Error {
@@ -148,6 +154,11 @@ function jobPayload(job) {
     createdAt: new Date(job.createdAt).toISOString(),
     updatedAt: new Date(job.updatedAt).toISOString(),
   };
+  if (job.status === 'queued') {
+    const gatePosition = siteGate.position(job.controller.signal);
+    const queueIndex = queue.indexOf(job);
+    payload.queuePosition = gatePosition || (queueIndex >= 0 ? queueIndex + 1 : 1);
+  }
   if (job.status === 'succeeded') payload.result = job.result;
   if (job.status === 'failed') payload.error = job.error;
   return payload;
@@ -234,7 +245,8 @@ async function callSiteProvider(job, images) {
   const model = siteModel();
   const url = `${FLOW2API_BASE}/v1beta/models/${model}:generateContent`;
   const body = JSON.stringify(buildGeminiRequest({ prompt: job.prompt, size: job.size, images }));
-  for (let attempt = 1; attempt <= 3; attempt++) {
+  let captchaRetried = false;
+  for (let attempt = 1; attempt <= 4; attempt++) {
     job.attempt = attempt;
     job.status = attempt === 1 ? 'generating' : 'retrying';
     job.updatedAt = Date.now();
@@ -263,13 +275,18 @@ async function callSiteProvider(job, images) {
     }
     const status = Number(response.status) || 502;
     console.log(JSON.stringify({ event: 'site_provider_failed', status, attempt }));
+    const detail = fetchError
+      ? sanitizeUpstreamDetail(`${fetchError.name || 'Error'}: ${fetchError.message || fetchError}`, [GEMINI_API_KEY])
+      : upstreamErrorDetail({ status, statusText: response.statusText, payload, text, secrets: [GEMINI_API_KEY] });
+    // captcha 队列超时：等数秒自动重试 1 次（仍在闸门内串行），不重复扣额度。
+    if (isCaptchaQueueTimeout(detail) && !captchaRetried && attempt < 4) {
+      captchaRetried = true;
+      await wait(CAPTCHA_RETRY_DELAY_MS, job.controller.signal);
+      continue;
+    }
     // 503 多为 token 池空/风控冷却，立即重试无益，直接透传上游原文返回。
-    if (![502, 524].includes(status) || attempt === 3)
-      throw new ApiError(status, 'provider_failed',
-        fetchError
-          ? sanitizeUpstreamDetail(`${fetchError.name || 'Error'}: ${fetchError.message || fetchError}`, [GEMINI_API_KEY])
-          : upstreamErrorDetail({ status, statusText: response.statusText, payload, text, secrets: [GEMINI_API_KEY] }),
-        'flow2api');
+    if (![502, 524].includes(status) || attempt >= 3)
+      throw new ApiError(status, 'provider_failed', detail, 'flow2api');
     await wait(1_500 * 2 ** (attempt - 1) + Math.floor(Math.random() * 500), job.controller.signal);
   }
   throw new ApiError(502, 'provider_failed', 'HTTP 502', 'flow2api');
@@ -326,11 +343,25 @@ async function callProvider(job, images) {
 }
 
 async function runJob(job) {
+  let releaseSiteGate = null;
   try {
     job.status = 'preparing';
     job.updatedAt = Date.now();
     persistStatus(job, 'generating');
     const images = await prepareReferences(job);
+    if (job.route === 'site') {
+      // 上游串行闸门：等待期间状态 queued（前端显示排队中），可取消、排队超时 10 分钟。
+      job.status = 'queued';
+      job.updatedAt = Date.now();
+      persistStatus(job, 'queued');
+      try {
+        releaseSiteGate = await siteGate.acquire(job.controller.signal);
+      } catch (error) {
+        if (error instanceof GateError && error.code === 'queue_timeout')
+          throw new ApiError(503, 'queue_timeout', '排队等待超时，请稍后重试。');
+        throw error;
+      }
+    }
     job.result = await callProvider(job, images);
     job.status = 'succeeded';
     try { await store.saveResult(job.id, job.result); } catch { /* 历史落盘失败不影响本次结果 */ }
@@ -362,16 +393,23 @@ async function runJob(job) {
       if (reference.type === 'upload') reference.buffer = Buffer.alloc(0);
     });
     job.updatedAt = Date.now();
+    if (releaseSiteGate) releaseSiteGate();
+    if (job.route !== 'site') activeAtomflow--;
     activeJobs--;
     drainQueue();
   }
 }
 
 function drainQueue() {
-  while (activeJobs < CONCURRENCY && queue.length) {
-    const job = queue.shift();
-    if (!job || job.controller.signal.aborted) continue;
+  // site job 直接进入 runJob 在闸门排队（状态 queued 可见/可取消）；
+  // Atomflow 独立并发上限，不被 site 排队阻塞。
+  for (let index = 0; index < queue.length;) {
+    const job = queue[index];
+    if (!job || job.controller.signal.aborted) { queue.splice(index, 1); continue; }
+    if (job.route !== 'site' && activeAtomflow >= CONCURRENCY) { index++; continue; }
+    queue.splice(index, 1);
     activeJobs++;
+    if (job.route !== 'site') activeAtomflow++;
     void runJob(job);
   }
 }
@@ -525,6 +563,8 @@ function jobRoute(request, response, id) {
   if (request.method === 'GET') return json(response, 200, jobPayload(job));
   if (request.method === 'DELETE') {
     if (!['succeeded', 'failed'].includes(job.status)) {
+      const queueIndex = queue.indexOf(job);
+      if (queueIndex >= 0) queue.splice(queueIndex, 1);
       job.controller.abort();
       job.status = 'failed';
       job.error = { message: 'cancelled', status: 499 };

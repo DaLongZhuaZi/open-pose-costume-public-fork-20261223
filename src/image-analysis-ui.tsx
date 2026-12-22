@@ -33,6 +33,7 @@ import {
   laneFailed,
   laneSaved,
   laneSaving,
+  lanePhase,
   laneStarted,
   laneSucceeded,
   unsavedSuccessLanes,
@@ -48,7 +49,7 @@ const copy = {
     uploadHint: '点击选择，或拖拽、粘贴图片。支持 PNG、JPG、WebP，最大 10 MB。',
     replace: '更换图片',
     start: '开始解析',
-    quota: '三路并行解析共消耗 3 次每日额度（服装提取 1 + 姿势提取 1 + 身材描述 1），失败各自自动回补。',
+    quota: '三路同时开始解析，共消耗 3 次每日额度（服装提取 1 + 姿势提取 1 + 身材描述 1），失败各自自动回补。服装与姿势提取在本站串行执行（避免上游并发限制），后一路会显示排队中。',
     loginRequired: '请先登录本站后再解析（在生图设置里登录）。',
     invalid: '图片无效：仅支持 PNG、JPG、WebP，最大 10 MB。',
     lanes: {
@@ -65,6 +66,8 @@ const copy = {
     done: '完成',
     failed: '失败',
     running: '解析中…',
+    queued: '排队中…',
+    retrying: '自动重试中…',
     retry: '单独重试',
     save: '保存到素材库',
     saved: '已保存',
@@ -87,7 +90,7 @@ const copy = {
     replace: 'Replace image',
     start: 'Start analysis',
     quota:
-      'The three parallel lanes use 3 daily credits in total (outfit 1 + pose 1 + body description 1). Failures are refunded individually.',
+      'The three lanes start together and use 3 daily credits in total (outfit 1 + pose 1 + body description 1). Failures are refunded individually. Outfit and pose extraction run serially on this site to avoid upstream concurrency limits; the later lane shows as queued.',
     loginRequired: 'Please log in to this site before analyzing (in generation settings).',
     invalid: 'Invalid image: PNG, JPG or WebP only, up to 10 MB.',
     lanes: {
@@ -104,6 +107,8 @@ const copy = {
     done: 'Done',
     failed: 'Failed',
     running: 'Analyzing…',
+    queued: 'Queued…',
+    retrying: 'Retrying…',
     retry: 'Retry this lane',
     save: 'Save to library',
     saved: 'Saved',
@@ -233,6 +238,13 @@ export function ImageAnalysisPage({
           config,
           file,
           controller.signal,
+          fetch,
+          {
+            onJobStatus: (phase, queuePosition) => {
+              if (id === runId.current)
+                setLanes((old) => lanePhase(old, key, phase, queuePosition));
+            },
+          },
         );
         if (id !== runId.current) return;
         setResultFiles((old) => ({ ...old, [key]: extracted }));
@@ -443,7 +455,7 @@ export function ImageAnalysisPage({
                 <strong>{t.lanes[key]}</strong>
                 <span className={`analyze-status analyze-status-${lane.status}`}>
                   {lane.status === 'running'
-                    ? `${t.running} ${laneElapsedSeconds(lane)}${t.seconds}`
+                    ? `${lane.phase === 'queued' ? t.queued : lane.phase === 'retrying' ? t.retrying : t.running} ${laneElapsedSeconds(lane)}${t.seconds}`
                     : lane.status === 'success'
                       ? `${t.done} ${laneElapsedSeconds(lane)}${t.seconds}`
                       : lane.status === 'error'
@@ -472,7 +484,7 @@ export function ImageAnalysisPage({
                       ) : (
                         <Sparkles size={28} strokeWidth={1.3} />
                       )}
-                      <small>{lane.status === 'running' ? t.running : t.waiting}</small>
+                      <small>{lane.status === 'running' ? (lane.phase === 'queued' ? t.queued : lane.phase === 'retrying' ? t.retrying : t.running) : t.waiting}</small>
                     </span>
                   )}
                 </div>

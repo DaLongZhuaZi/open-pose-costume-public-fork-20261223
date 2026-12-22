@@ -4,6 +4,8 @@ import { isDepthVariant, poseDepthOrigin } from './pose-depth';
 import { isLocalReferenceAsset } from './custom-assets';
 import { atomflowRoute, imageRequestEndpoint } from './image-transport';
 import { generateWithJobApi } from './image-job-transport';
+import type { JobPhase } from './image-job-transport';
+export type { JobPhase };
 
 export interface ImageConfig {
   baseUrl: string;
@@ -470,12 +472,13 @@ export async function generateReferenceImage(
   prompt: string,
   signal: AbortSignal,
   fetcher: typeof fetch = fetch,
+  options: { onJobStatus?: (status: JobPhase, queuePosition?: number) => void } = {},
 ): Promise<string> {
   const valid = normalizeImageConfig(config);
   if (!references.length || !prompt.trim()) throw new ImageGenerationError('missingReference');
   const jobApiUrl = import.meta.env.VITE_IMAGE_JOB_API_URL || '';
   const timeout = new AbortController();
-  const timer = setTimeout(() => timeout.abort(), jobApiUrl.trim() ? 600_000 : 180_000);
+  const timer = setTimeout(() => timeout.abort(), jobApiUrl.trim() ? 900_000 : 180_000);
   const combined = AbortSignal.any([signal, timeout.signal]);
   try {
     const urls = references.map((reference) => {
@@ -513,8 +516,8 @@ export async function generateReferenceImage(
       prompt,
       combined,
       service === 'site'
-        ? { route: 'site', authToken: siteToken }
-        : { authToken: siteToken, providerKey: valid.apiKey },
+        ? { route: 'site', authToken: siteToken, onJobStatus: options.onJobStatus }
+        : { authToken: siteToken, providerKey: valid.apiKey, onJobStatus: options.onJobStatus },
     ).catch((error) => {
       if (combined.aborted) throw error;
       const status = Number((error as { jobStatus?: unknown })?.jobStatus) || 0;

@@ -1,5 +1,5 @@
 import { generateReferenceImage, ImageGenerationError, validateReferenceFile } from './generation';
-import type { ImageConfig, UploadedImageReference } from './generation';
+import type { ImageConfig, JobPhase, UploadedImageReference } from './generation';
 import type { Kind } from './types';
 
 export const costumeExtractionPrompt = `Extract the complete outfit from the attached image into a clean clothing reference on a plain white background.
@@ -26,6 +26,7 @@ export async function extractUploadedReference(
   prompt: string,
   signal: AbortSignal,
   fetcher: typeof fetch = fetch,
+  options: { onJobStatus?: (status: JobPhase, queuePosition?: number) => void } = {},
 ): Promise<File> {
   const reference: UploadedImageReference = {
     kind,
@@ -47,6 +48,7 @@ export async function extractUploadedReference(
     prompt,
     signal,
     fetcher,
+    options,
   );
   signal.throwIfAborted();
   const response = await fetcher(source, {
@@ -69,6 +71,7 @@ export async function extractCostume(
   file: File,
   signal: AbortSignal,
   fetcher: typeof fetch = fetch,
+  options: { onJobStatus?: (status: JobPhase, queuePosition?: number) => void } = {},
 ): Promise<File> {
-  return extractUploadedReference(config, file, 'costume', costumeExtractionPrompt, signal, fetcher);
+  return extractUploadedReference(config, file, 'costume', costumeExtractionPrompt, signal, fetcher, options);
 }

@@ -2,8 +2,10 @@ import { readImageResponse } from './image-diagnostics';
 import { atomflowRoute } from './image-transport';
 import type { ImageConfig, ImageReference } from './generation';
 
+export type JobPhase = 'queued' | 'preparing' | 'generating' | 'retrying' | 'succeeded' | 'failed';
 interface JobStatus {
-  status?: 'queued' | 'preparing' | 'generating' | 'retrying' | 'succeeded' | 'failed';
+  status?: JobPhase;
+  queuePosition?: number;
   result?: string;
   error?: { message?: string; detail?: string; status?: number; source?: string };
 }
@@ -37,6 +39,7 @@ export interface JobApiOptions {
   route?: string;
   authToken?: string;
   providerKey?: string;
+  onJobStatus?: (status: JobPhase, queuePosition?: number) => void;
 }
 
 export async function generateWithJobApi(
@@ -125,6 +128,7 @@ export async function generateWithJobApi(
       });
       const { payload, diagnostic } = await readImageResponse(response, 'job-poll', `${base}/jobs/[job-id]`, options.providerKey || authToken);
       const job = payload as JobStatus | null;
+      if (job?.status) options.onJobStatus?.(job.status, job.queuePosition);
       if (!response.ok) {
         const detail = safeDetail(job?.error?.detail || job?.error?.message);
         throw Object.assign(new Error(detail), {

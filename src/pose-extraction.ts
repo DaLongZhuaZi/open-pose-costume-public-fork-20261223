@@ -1,5 +1,5 @@
 import { extractUploadedReference } from './costume-extraction';
-import type { ImageConfig } from './generation';
+import type { ImageConfig, JobPhase } from './generation';
 
 export const poseExtractionPrompt = `Extract only the body pose from the attached image into a clean pose reference, in the style of a pose-study mannequin sheet.
 Show exactly one complete full-body figure as a smooth, matte light-gray mannequin with clean contour line work, centered on a plain white or very light background, with comfortable margins so nothing is cropped at the frame edges.
@@ -12,6 +12,7 @@ export async function extractPose(
   file: File,
   signal: AbortSignal,
   fetcher: typeof fetch = fetch,
+  options: { onJobStatus?: (status: JobPhase, queuePosition?: number) => void } = {},
 ): Promise<File> {
-  return extractUploadedReference(config, file, 'pose', poseExtractionPrompt, signal, fetcher);
+  return extractUploadedReference(config, file, 'pose', poseExtractionPrompt, signal, fetcher, options);
 }
