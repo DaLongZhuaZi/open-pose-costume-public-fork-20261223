@@ -51,7 +51,8 @@ test('compose prompt roles and tool definitions', () => {
   const names = TOOL_DEFINITIONS.map((t) => t.name);
   for (const name of ['search_references', 'generate_image', 'extract_costume', 'extract_pose',
     'get_job', 'list_history', 'get_stats', 'list_assets', 'add_asset', 'update_asset',
-    'remove_asset', 'get_asset']) assert.ok(names.includes(name), name);
+    'remove_asset', 'get_asset', 'list_descriptions', 'add_description', 'update_description',
+    'remove_description', 'describe_body']) assert.ok(names.includes(name), name);
 });
 
 // --- integration: mock flow2api + backend + remote /mcp + stdio ---

@@ -18,8 +18,11 @@
 | `list_history` / `get_stats` | 服务端历史 / 今日用量与剩余额度 | 不消耗 |
 | `list_assets` / `get_asset` | MCP 素材库列表/详情 | 不消耗 |
 | `add_asset` / `update_asset` / `remove_asset` | 新增/修改/下架素材（软删，可恢复）；改完刷新网页即见 | 不消耗生图额度 |
+| `list_descriptions` | 文字描述素材库列表（详细身材描写等），可按关键词/分类筛选 | 不消耗 |
+| `add_description` / `update_description` / `remove_description` | 新增/修改/下架文字描述（软删，可恢复） | 不消耗生图额度 |
+| `describe_body` | 上传人物图片，AI 分析身材产出详细中文描述文本（图片走本地路径(stdio)/URL/base64） | 1 次，失败回补 |
 
-生成与网页共用每日 100 次额度与服务端历史。
+生成与网页共用每日 100 次额度与服务端历史。文字描述正文可拼进 `generate_image` 的 `prompt` 补充描述。
 
 ## 鉴权
 

@@ -56,6 +56,7 @@ import { copy } from './i18n';
 import { hasPoseDepth } from './pose-depth';
 import { compatiblePoseAlternatives } from './studio-randomize';
 import { Modal, RemoteImage } from './ui';
+import { DescriptionLibraryDialog } from './description-library-ui';
 import type { Kind, Lang, Reference } from './types';
 
 const kinds: Kind[] = ['pose', 'costume', 'character'];
@@ -468,6 +469,7 @@ export function GenerationStudio({
   const [picker, setPicker] = useState<Kind | null>(null);
   const [style, setStyle] = useState<Style>('follow');
   const [extra, setExtra] = useState('');
+  const [descriptionDialog, setDescriptionDialog] = useState<'list' | 'analyze' | null>(null);
   const [customPrompt, setCustomPrompt] = useState<{ text: string; references: string } | null>(
     null,
   );
@@ -962,6 +964,41 @@ export function GenerationStudio({
             placeholder={t.extraHint}
             rows={3}
           />
+          <div className="description-entry-actions">
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={loading}
+              onClick={() => setDescriptionDialog('list')}
+            >
+              {t.descriptionLibrary}
+            </button>
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={loading}
+              onClick={() => setDescriptionDialog('analyze')}
+            >
+              <Sparkles size={15} /> {t.describeFromImage}
+            </button>
+          </div>
+          {descriptionDialog && (
+            <DescriptionLibraryDialog
+              lang={lang}
+              currentExtra={extra}
+              initialMode={descriptionDialog}
+              onApply={(text) => {
+                setExtra(text);
+                setCustomPrompt(null);
+              }}
+              onClose={() => setDescriptionDialog(null)}
+              notify={notify}
+              onLoginRequired={() => {
+                notify(t.descriptionLoginRequired);
+                onSettings();
+              }}
+            />
+          )}
           <details className="studio-advanced">
             <summary>
               {t.advanced}

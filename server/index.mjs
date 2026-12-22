@@ -13,6 +13,8 @@ import {
 import { createHistoryStoreFromEnv } from './history-store.mjs';
 import { createReferenceLoader, ReferenceError } from './reference-loader.mjs';
 import { AssetStore, mergeCatalog } from './asset-store.mjs';
+import { DescriptionStore } from './description-store.mjs';
+import { analyzeImage, DescribeError } from './describe-provider.mjs';
 import { createToolCaller, handleMcpMessage } from './mcp-core.mjs';
 import { sanitizeUpstreamDetail, upstreamErrorDetail } from './upstream-error.mjs';
 import { existsSync, readFileSync, statSync } from 'node:fs';
@@ -39,6 +41,10 @@ const SITE_PASSWORD = process.env.OPC_SITE_PASSWORD || '';
 const SITE_PASSWORD_BCRYPT = process.env.OPC_SITE_PASSWORD_BCRYPT || '';
 const AUTH_SECRET = process.env.OPC_AUTH_SECRET || '';
 const MCP_TOKEN = process.env.OPC_MCP_TOKEN || '';
+// 图片生成身材描述走 magpie 视觉模型（flow2api 不支持文本分析）。
+const VISION_BASE_URL = process.env.OPC_VISION_BASE_URL || 'http://100.114.169.85:3425/v1';
+const VISION_MODEL = process.env.OPC_VISION_MODEL || 'workbuddy/glm-5.3';
+const VISION_API_KEY = process.env.OPC_VISION_API_KEY || '';
 const REFERENCE_HOSTS = new Set(
   (
     process.env.REFERENCE_HOSTS ||
@@ -52,6 +58,7 @@ const REFERENCE_HOSTS = new Set(
 const DIST_DIR = process.env.OPC_DIST_DIR || '/opt/opc/dist';
 const store = createHistoryStoreFromEnv();
 const assetStore = new AssetStore({ dataDir: process.env.OPC_DATA_DIR || '/opt/opc/data' });
+const descriptionStore = new DescriptionStore({ dataDir: process.env.OPC_DATA_DIR || '/opt/opc/data' });
 const loadReference = createReferenceLoader({
   hosts: REFERENCE_HOSTS,
   distDir: DIST_DIR,
@@ -739,6 +746,105 @@ async function assetsRoute(request, response, url) {
   throw new ApiError(405, 'method_not_allowed');
 }
 
+// --- 文字描述素材库 ---
+function logDescription(action, id) {
+  console.log(JSON.stringify({ event: 'description_write', action, id, at: new Date().toISOString() }));
+}
+
+async function analyzeDescription(request, response) {
+  requireSiteAuth(request);
+  if (store.remaining() <= 0)
+    throw new ApiError(429, 'daily_limit_reached', `今日本站额度已用完（每日 ${store.dailyLimit} 次），请明天再试。`);
+  const { image } = await assetInputFromRequest(request);
+  if (!image) throw new ApiError(400, 'image_required', '缺少图片（multipart image 文件、image_url 或 image_base64）。');
+  const normalized = await normalizeImage(image.bytes);
+  const id = randomUUID();
+  const now = Date.now();
+  store.insert({
+    id, route: 'analyze', model: VISION_MODEL,
+    prompt: '图片生成身材描述（分析）', size: 'auto', quality: 'auto',
+    refs: [], createdAt: now,
+  });
+  try {
+    store.updateStatus(id, 'generating');
+    const text = await analyzeImage({
+      imageBytes: normalized, mime: 'image/webp',
+      baseUrl: VISION_BASE_URL, apiKey: VISION_API_KEY, model: VISION_MODEL,
+    });
+    store.updateStatus(id, 'succeeded');
+    return json(response, 200, { text, remaining: store.remaining(), dailyLimit: store.dailyLimit });
+  } catch (error) {
+    const failure = error instanceof DescribeError
+      ? new ApiError(error.status, 'provider_failed', error.detail, error.source)
+      : error instanceof ApiError ? error : new ApiError(502, 'internal_error');
+    store.updateStatus(id, 'failed', {
+      errorCode: failure.code, errorDetail: failure.detail || failure.code,
+      errorSource: failure.source || 'site', errorStatus: failure.status,
+    });
+    throw failure;
+  }
+}
+
+async function descriptionsRoute(request, response, url) {
+  if (request.method === 'POST' && url.pathname === '/api/descriptions/analyze')
+    return analyzeDescription(request, response);
+  requireSiteAuth(request);
+  if (request.method === 'GET' && url.pathname === '/api/descriptions') {
+    return json(response, 200, {
+      items: descriptionStore.list({
+        keyword: url.searchParams.get('keyword') || undefined,
+        category: url.searchParams.get('category') || undefined,
+        includeDisabled: url.searchParams.get('include_disabled') !== 'false',
+      }),
+      categories: descriptionStore.categories(),
+    });
+  }
+  if (request.method === 'POST' && url.pathname === '/api/descriptions') {
+    const body = await readJsonBody(request);
+    let item;
+    try {
+      item = descriptionStore.add({
+        title: body.title, keywords: body.keywords, category: body.category,
+        tags: body.tags, text: body.text,
+      });
+    } catch (error) {
+      throw new ApiError(400, error.message || 'invalid_description');
+    }
+    logDescription('add', item.id);
+    return json(response, 201, item);
+  }
+  const match = url.pathname.match(/^\/api\/descriptions\/(desc-[0-9a-f-]{36})$/);
+  if (!match) throw new ApiError(404, 'description_not_found', '描述不存在。');
+  const id = match[1];
+  if (request.method === 'GET') {
+    const item = descriptionStore.get(id);
+    if (!item) throw new ApiError(404, 'description_not_found', '描述不存在。');
+    return json(response, 200, item);
+  }
+  if (request.method === 'PATCH') {
+    const body = await readJsonBody(request);
+    let item;
+    try {
+      item = descriptionStore.update(id, {
+        title: body.title, keywords: body.keywords, category: body.category,
+        tags: body.tags, text: body.text, enabled: body.enabled,
+      });
+    } catch (error) {
+      throw new ApiError(400, error.message || 'invalid_description');
+    }
+    if (!item) throw new ApiError(404, 'description_not_found', '描述不存在。');
+    logDescription('update', id);
+    return json(response, 200, item);
+  }
+  if (request.method === 'DELETE') {
+    const item = descriptionStore.remove(id);
+    if (!item) throw new ApiError(404, 'description_not_found', '描述不存在。');
+    logDescription('remove', id);
+    return json(response, 200, { ...item, removed: true, note: '已下架（软删），可用 update enabled=true 恢复。' });
+  }
+  throw new ApiError(405, 'method_not_allowed');
+}
+
 async function mcpRoute(request, response) {
   requireMcpAuth(request);
   if (request.method !== 'POST')
@@ -834,6 +940,7 @@ const server = createServer(async (request, response) => {
       return response.end(image.bytes);
     }
     if (url.pathname.startsWith('/api/assets')) return await assetsRoute(request, response, url);
+    if (url.pathname.startsWith('/api/descriptions')) return await descriptionsRoute(request, response, url);
     const historyOneMatch = url.pathname.match(/^\/api\/history\/([0-9a-f-]{36})$/i);
     if (request.method === 'GET' && historyOneMatch) {
       requireSiteAuth(request);

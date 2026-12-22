@@ -162,12 +162,13 @@ export class HistoryStore {
     return { file, url: null, bytes: bytes.length };
   }
 
-  // 今日已计额度：route=site 且 succeeded 或进行中；failed/cancelled 不扣（自动回补）。
+  // 今日已计额度：route=site 生图 + route=analyze 图片分析，succeeded 或进行中计；
+  // failed/cancelled 不扣（自动回补）。
   quotaUsed(now = Date.now()) {
     const row = this.db
       .prepare(
         `SELECT COUNT(*) AS n FROM jobs
-         WHERE route='site' AND created_at>=? AND status IN ('queued','generating','succeeded')`,
+         WHERE route IN ('site','analyze') AND created_at>=? AND status IN ('queued','generating','succeeded')`,
       )
       .get(shanghaiDayStart(now));
     return Number(row.n);

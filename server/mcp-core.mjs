@@ -162,6 +162,51 @@ export const TOOL_DEFINITIONS = [
     description: '查看单个素材详情。',
     inputSchema: { type: 'object', required: ['id'], properties: { id: { type: 'string' } } },
   },
+  {
+    name: 'list_descriptions',
+    description: '列出文字描述素材库（详细身材描写等），可按关键词/分类筛选。返回 id、标题、分类与正文，可把正文拼进 generate_image 的 prompt。不消耗额度。',
+    inputSchema: {
+      type: 'object',
+      properties: { keyword: { type: 'string' }, category: { type: 'string', description: '如 身材' } },
+    },
+  },
+  {
+    name: 'add_description',
+    description: '新增文字描述到描述库（标题+正文，重点人物身材描写）。需鉴权，不消耗生图额度。',
+    inputSchema: {
+      type: 'object', required: ['title', 'text'],
+      properties: {
+        title: { type: 'string' }, text: { type: 'string', description: '描述正文' },
+        keywords: { type: 'string' }, category: { type: 'string', description: '默认建议 身材' },
+        tags: { type: 'array', items: { type: 'string' } },
+      },
+    },
+  },
+  {
+    name: 'update_description',
+    description: '修改描述标题/关键词/分类/标签/正文/启用状态。enabled=false 即下架。需鉴权。',
+    inputSchema: {
+      type: 'object', required: ['id'],
+      properties: {
+        id: { type: 'string' }, title: { type: 'string' }, text: { type: 'string' },
+        keywords: { type: 'string' }, category: { type: 'string' },
+        tags: { type: 'array', items: { type: 'string' } }, enabled: { type: 'boolean' },
+      },
+    },
+  },
+  {
+    name: 'remove_description',
+    description: '下架文字描述（软删 enabled=0，可用 update_description enabled=true 恢复）。需鉴权。',
+    inputSchema: { type: 'object', required: ['id'], properties: { id: { type: 'string' } } },
+  },
+  {
+    name: 'describe_body',
+    description: '上传人物图片，AI 分析身材并产出详细中文身材描述文本（可再用 add_description 入库或拼进 generate_image prompt）。image 为本地路径（仅 stdio）、URL 或 base64 对象。消耗 1 次每日额度，失败自动回补。',
+    inputSchema: {
+      type: 'object', required: ['image'],
+      properties: { image: refSchema },
+    },
+  },
 ];
 
 class ToolError extends Error {}
@@ -515,6 +560,55 @@ export function createToolCaller({
     async get_asset(args = {}) {
       if (!args.id) throw new ToolError('缺少 id。');
       const payload = await apiJson(`/api/assets/${encodeURIComponent(args.id)}`);
+      return { content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }] };
+    },
+
+    async list_descriptions(args = {}) {
+      const params = new URLSearchParams();
+      if (args.keyword) params.set('keyword', args.keyword);
+      if (args.category) params.set('category', args.category);
+      const payload = await apiJson(`/api/descriptions?${params}`);
+      return { content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }] };
+    },
+
+    async add_description(args = {}) {
+      if (!args.title) throw new ToolError('缺少 title。');
+      if (!args.text) throw new ToolError('缺少 text。');
+      const payload = await apiJson('/api/descriptions', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: args.title, text: args.text, keywords: args.keywords,
+          category: args.category, tags: args.tags,
+        }),
+      });
+      return { content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }] };
+    },
+
+    async update_description(args = {}) {
+      if (!args.id) throw new ToolError('缺少 id。');
+      const payload = await apiJson(`/api/descriptions/${encodeURIComponent(args.id)}`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: args.title, text: args.text, keywords: args.keywords,
+          category: args.category, tags: args.tags, enabled: args.enabled,
+        }),
+      });
+      return { content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }] };
+    },
+
+    async remove_description(args = {}) {
+      if (!args.id) throw new ToolError('缺少 id。');
+      const payload = await apiJson(`/api/descriptions/${encodeURIComponent(args.id)}`, { method: 'DELETE' });
+      return { content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }] };
+    },
+
+    async describe_body(args = {}) {
+      if (!args.image) throw new ToolError('缺少 image。');
+      const image = await imageInputToBase64(args.image, 'character');
+      const payload = await apiJson('/api/descriptions/analyze', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(image),
+      });
       return { content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }] };
     },
   };

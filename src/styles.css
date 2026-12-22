@@ -5481,3 +5481,33 @@ dialog::backdrop {
 .asset-save-field input { width: 100%; min-width: 0; padding: 9px 11px; border: 1px solid var(--border, #ddd); border-radius: 8px; background: transparent; color: inherit; font: inherit; }
 .studio-save-asset-button { min-width: 0; max-width: 100%; }
 .studio-save-asset-button:disabled { opacity: .65; }
+
+/* 文字描述素材库 */
+.description-entry-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.description-entry-actions .secondary-button { min-width: 0; max-width: 100%; }
+.description-modal .modal-inner { max-height: min(86vh, 900px); overflow-y: auto; }
+.description-toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.description-search { display: flex; align-items: center; gap: 6px; flex: 1 1 200px; min-width: 0; padding: 8px 11px; border: 1px solid var(--border, #ddd); border-radius: 8px; }
+.description-search input { flex: 1; min-width: 0; border: 0; background: transparent; color: inherit; font: inherit; outline: none; }
+.description-category { flex: 0 1 180px; min-width: 0; }
+.description-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 14px; }
+.description-actions .secondary-button { min-width: 0; max-width: 100%; }
+.description-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.description-item { border: 1px solid var(--border, #ddd); border-radius: 12px; padding: 12px 14px; min-width: 0; }
+.description-item-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.description-chip { font-size: 12px; padding: 2px 8px; border: 1px solid var(--border, #ddd); border-radius: 999px; opacity: .85; }
+.description-item-text { margin: 8px 0; font-size: 14px; line-height: 1.65; white-space: pre-wrap; word-break: break-word; }
+.description-item-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.description-item-actions button { min-width: 0; max-width: 100%; }
+.description-empty { display: grid; place-items: center; min-height: 80px; opacity: .7; }
+.description-footer { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+.description-footer button { min-width: 0; max-width: 100%; }
+.description-analyze-drop { display: grid; place-items: center; gap: 8px; width: 100%; min-height: 180px; padding: 16px; border: 1px dashed var(--border, #ccc); border-radius: 12px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.description-analyze-drop img { max-width: 100%; max-height: 320px; object-fit: contain; border-radius: 8px; }
+.asset-save-field textarea { width: 100%; min-width: 0; padding: 9px 11px; border: 1px solid var(--border, #ddd); border-radius: 8px; background: transparent; color: inherit; font: inherit; resize: vertical; }
+@media (max-width: 640px) {
+  .description-toolbar, .description-actions, .description-item-actions, .description-footer, .description-entry-actions { display: grid; grid-template-columns: 1fr 1fr; }
+  .description-toolbar .description-search { grid-column: 1 / -1; }
+  .description-category { width: 100%; }
+  .description-actions button, .description-item-actions button, .description-footer button, .description-entry-actions button { width: 100%; white-space: normal; }
+}
