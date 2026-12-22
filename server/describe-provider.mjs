@@ -39,6 +39,65 @@ export const COSTUME_COMPONENTS_PROMPT = `请仔细观察这张服装/穿搭图�
 - 只输出 JSON 数组，不要解释、不要 Markdown 代码块，格式：
 [{"type":"外套","label":"米色长款风衣","description":"米色及膝长款，翻领双排扣，腰带收腰"}]`;
 
+// 解析范围：快捷类别 chips + 自由文本。全部（无类别无文本）时 scope 为空。
+export const COSTUME_SCOPE_CATEGORIES = ['上衣', '下装', '外套', '鞋履', '配饰'];
+const SCOPE_TYPE_MAP = {
+  上衣: ['上衣'],
+  下装: ['下装'],
+  外套: ['外套'],
+  鞋履: ['鞋履'],
+  配饰: ['配饰', '包袋', '帽子'],
+};
+
+export function normalizeCostumeScope(scope) {
+  let raw = scope;
+  if (typeof raw === 'string') {
+    const text = raw.trim();
+    if (!text) return { categories: [], text: '' };
+    try { raw = JSON.parse(text); } catch { raw = { text }; }
+  }
+  if (!raw || typeof raw !== 'object') return { categories: [], text: '' };
+  const categories = [...new Set(
+    (Array.isArray(raw.categories) ? raw.categories : [])
+      .map((item) => String(item || '').trim())
+      .filter((item) => COSTUME_SCOPE_CATEGORIES.includes(item)),
+  )];
+  const text = String(raw.text || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 200);
+  return { categories, text };
+}
+
+export const costumeScopeActive = (scope) => {
+  const normalized = normalizeCostumeScope(scope);
+  return normalized.categories.length > 0 || normalized.text.length > 0;
+};
+
+// 按范围生成识别提示词：指定范围时只识别指定部分、忽略其余，不存在返回空数组不编造。
+export function buildCostumeComponentsPrompt(scope) {
+  const { categories, text } = normalizeCostumeScope(scope);
+  if (!categories.length && !text) return COSTUME_COMPONENTS_PROMPT;
+  const wanted = [
+    categories.length ? `类别：${categories.join('、')}` : '',
+    text ? `用户指定：「${text}」` : '',
+  ].filter(Boolean).join('；');
+  return `请仔细观察这张服装/穿搭图片，只识别用户指定的部分服装组件，逐件列出。
+
+指定范围（${wanted}）：
+- 只列指定范围内的单品；范围外的服装（哪怕很显眼）一律忽略，不要列出。${categories.includes('配饰') ? '「配饰」含包袋、帽子、围巾、腰带、首饰等。' : ''}
+- 若指定部分在图中不存在或看不清，直接输出空数组 []，不要编造、不要拿相近的其他服装凑数。
+- 每件给出：type（组件类型，只能从「上衣/下装/外套/连衣裙/鞋履/包袋/帽子/配饰/其他」中选）、label（中文名称，含颜色与款式，如「米色长款风衣」）、description（一句简述：颜色、材质感、版型、标志性细节）。
+- 最多列 10 件，按从上到下、从主体到配饰排序。
+- 只输出 JSON 数组，不要解释、不要 Markdown 代码块，格式：
+[{"type":"上衣","label":"白色一字肩针织上衣","description":"白色露肩，针织面料，修身短款"}]`;
+}
+
+// 纯 chips（无自由文本）时按类型硬过滤，保证清单只含指定类别；有自由文本时信任模型语义匹配。
+export function filterComponentsByScope(components, scope) {
+  const { categories, text } = normalizeCostumeScope(scope);
+  if (!categories.length || text) return components;
+  const allowed = new Set(categories.flatMap((category) => SCOPE_TYPE_MAP[category] || []));
+  return components.filter((component) => allowed.has(component.type));
+}
+
 export function buildDescribeRequest({ model, imageBytes, mime = 'image/webp', prompt = DESCRIBE_BODY_PROMPT }) {
   return {
     model,

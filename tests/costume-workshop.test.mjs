@@ -2,7 +2,11 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createServer as createViteServer } from 'vite';
-import { parseCostumeComponents, COSTUME_COMPONENTS_PROMPT } from '../server/describe-provider.mjs';
+import {
+  parseCostumeComponents, COSTUME_COMPONENTS_PROMPT,
+  buildCostumeComponentsPrompt, costumeScopeActive,
+  filterComponentsByScope, normalizeCostumeScope,
+} from '../server/describe-provider.mjs';
 
 const vite = await createViteServer({
   server: { middlewareMode: true, hmr: false, ws: false },
@@ -116,4 +120,78 @@ test('partial fusion: part list logic, ready gate, prompt takes only named parts
   assert.match(workshop.fusionPrompt(list, '', 'zh', 'set'), /不要把多件融成一件/);
   assert.match(workshopCopy.zh.fusionModePartial, /融合成新款/);
   assert.match(workshopCopy.en.partLabel, /Take part/);
+});
+
+test('decompose scope: payload assembly, prompt scoping, type filter, empty result', () => {
+  // 前端 scope 拼装：全部不传，chips 多选保序，文本截断去空
+  assert.equal(workshop.buildScopePayload([], ''), undefined);
+  assert.equal(workshop.buildScopePayload([], '  '), undefined);
+  assert.deepEqual(
+    workshop.buildScopePayload(['上衣', '配饰'], ' 只看红色 '),
+    { categories: ['上衣', '配饰'], text: '只看红色' },
+  );
+  let cats = workshop.toggleScopeCategory([], '配饰');
+  cats = workshop.toggleScopeCategory(cats, '上衣');
+  assert.deepEqual(cats, ['上衣', '配饰']);
+  assert.deepEqual(workshop.toggleScopeCategory(cats, '上衣'), ['配饰']);
+
+  // 后端归一化：JSON 字符串（multipart）/对象/纯文本/非法类别清洗
+  assert.deepEqual(
+    normalizeCostumeScope('{"categories":["上衣","鞋子","上衣"],"text":" 红色 "}'),
+    { categories: ['上衣'], text: '红色' },
+  );
+  assert.deepEqual(normalizeCostumeScope('只看下半身'), { categories: [], text: '只看下半身' });
+  assert.deepEqual(normalizeCostumeScope(undefined), { categories: [], text: '' });
+  assert.equal(costumeScopeActive({ categories: [], text: '' }), false);
+  assert.equal(costumeScopeActive({ categories: ['下装'], text: '' }), true);
+
+  // 提示词：全部走原提示词；指定范围只识别指定部分、不存在返回空数组
+  assert.equal(buildCostumeComponentsPrompt(undefined), COSTUME_COMPONENTS_PROMPT);
+  const scoped = buildCostumeComponentsPrompt({ categories: ['上衣'], text: '只解析红色连衣裙和帽子' });
+  assert.match(scoped, /只识别用户指定的部分/);
+  assert.match(scoped, /类别：上衣/);
+  assert.match(scoped, /只解析红色连衣裙和帽子/);
+  assert.match(scoped, /范围外的服装.*一律忽略/);
+  assert.match(scoped, /直接输出空数组 \[\]/);
+  assert.match(buildCostumeComponentsPrompt({ categories: ['配饰'], text: '' }), /含包袋、帽子/);
+
+  // 纯 chips 硬过滤（配饰含包袋/帽子），有自由文本不硬过滤
+  const rows = [
+    { type: '上衣', label: '白上衣', description: '' },
+    { type: '下装', label: '粉裙', description: '' },
+    { type: '包袋', label: '草编包', description: '' },
+    { type: '连衣裙', label: '红裙', description: '' },
+  ];
+  assert.deepEqual(
+    filterComponentsByScope(rows, { categories: ['上衣'], text: '' }).map((r) => r.label),
+    ['白上衣'],
+  );
+  assert.deepEqual(
+    filterComponentsByScope(rows, { categories: ['配饰'], text: '' }).map((r) => r.label),
+    ['草编包'],
+  );
+  assert.equal(filterComponentsByScope(rows, { categories: ['上衣'], text: '红色连衣裙' }).length, 4);
+  assert.equal(filterComponentsByScope(rows, undefined).length, 4);
+
+  // 空清单：模型返回 [] 解析为空，前端有未找到提示文案
+  assert.deepEqual(parseCostumeComponents('[]'), []);
+  assert.match(workshopCopy.zh.scopeNotFound, /未找到指定范围/);
+  assert.match(workshopCopy.en.scopeNotFound, /No garment found/);
+  assert.match(workshopCopy.zh.scopeLabel, /解析范围/);
+});
+
+test('manual component add: name required, type whitelist, extractable', () => {
+  let list = workshop.componentsFromAnalysis([{ type: '上衣', label: '白上衣', description: '' }]);
+  list = workshop.componentAdded(list, ' 红色连衣裙 ', '连衣裙');
+  assert.equal(list.length, 2);
+  assert.equal(list[1].label, '红色连衣裙');
+  assert.equal(list[1].type, '连衣裙');
+  assert.equal(list[1].selected, true);
+  // 手动项进待提取清单，可直接提取
+  assert.deepEqual(workshop.pendingComponents(list).map((c) => c.label), ['白上衣', '红色连衣裙']);
+  assert.match(workshop.componentExtractionPrompt(list[1]), /红色连衣裙/);
+  // 空名不添加，非法类型归其他
+  assert.equal(workshop.componentAdded(list, '  ', '上衣').length, 2);
+  assert.equal(workshop.manualComponent('腰带', '怪类型').type, '其他');
+  assert.equal(workshop.manualComponent('', '上衣'), null);
 });

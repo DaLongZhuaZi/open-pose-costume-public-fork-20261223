@@ -5617,3 +5617,19 @@ dialog::backdrop {
   .workshop-fusion-title { flex: 1 1 120px; }
   .workshop-part-field { order: 5; flex: 1 1 100%; }
 }
+.workshop-scope { display: grid; gap: 9px; margin-top: 18px; max-width: 640px; }
+.workshop-scope-label { font-size: 13.5px; font-weight: 600; }
+.workshop-scope-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.workshop-scope-chips button { min-height: 34px; padding: 6px 14px; border: 1px solid var(--line, #e3e6ee); border-radius: 999px; background: #fff; color: inherit; font: inherit; font-size: 13.5px; cursor: pointer; }
+.workshop-scope-chips button.active { border-color: var(--blue, #2f6fed); color: var(--blue, #2f6fed); background: #f0f4ff; font-weight: 600; }
+.workshop-scope-chips button:disabled { opacity: .55; cursor: default; }
+.workshop-scope-text { width: 100%; min-width: 0; box-sizing: border-box; padding: 9px 11px; border: 1px solid var(--line, #e3e6ee); border-radius: 9px; background: #fff; color: inherit; font: inherit; font-size: 13.5px; }
+.workshop-manual-add { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin: 4px 0 6px; }
+.workshop-manual-add label { display: grid; gap: 5px; font-size: 12.5px; color: var(--muted); min-width: 0; }
+.workshop-manual-add label:first-of-type { flex: 1 1 180px; }
+.workshop-manual-add input, .workshop-manual-add select { min-width: 0; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--line, #e3e6ee); border-radius: 8px; background: #fff; color: inherit; font: inherit; font-size: 13.5px; }
+.workshop-manual-add input { width: 100%; }
+@media (max-width: 640px) {
+  .workshop-scope-chips button { padding: 6px 12px; }
+  .workshop-manual-add label:first-of-type { flex: 1 1 100%; }
+}

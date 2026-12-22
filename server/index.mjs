@@ -16,8 +16,11 @@ import { AssetStore, mergeCatalog } from './asset-store.mjs';
 import { DescriptionStore } from './description-store.mjs';
 import {
   analyzeImage,
-  COSTUME_COMPONENTS_PROMPT,
+  buildCostumeComponentsPrompt,
+  costumeScopeActive,
   DescribeError,
+  filterComponentsByScope,
+  normalizeCostumeScope,
   parseCostumeComponents,
 } from './describe-provider.mjs';
 import { createToolCaller, handleMcpMessage } from './mcp-core.mjs';
@@ -671,6 +674,7 @@ async function assetInputFromRequest(request) {
       keywords_en: formText(form, 'keywords_en'),
       category: formText(form, 'category'),
       tags: formText(form, 'tags'),
+      scope: formText(form, 'scope'),
       enabled: formText(form, 'enabled') === undefined
         ? undefined
         : formText(form, 'enabled') === 'true',
@@ -835,14 +839,19 @@ async function analyzeCostumeComponents(request, response) {
   requireSiteAuth(request);
   if (store.remaining() <= 0)
     throw new ApiError(429, 'daily_limit_reached', `今日本站额度已用完（每日 ${store.dailyLimit} 次），请明天再试。`);
-  const { image } = await assetInputFromRequest(request);
+  const { fields, image } = await assetInputFromRequest(request);
   if (!image) throw new ApiError(400, 'image_required', '缺少图片（multipart image 文件、image_url 或 image_base64）。');
+  const scope = normalizeCostumeScope(fields?.scope);
+  const scoped = costumeScopeActive(scope);
   const normalized = await normalizeImage(image.bytes);
   const id = randomUUID();
   const now = Date.now();
   store.insert({
     id, route: 'analyze', model: VISION_MODEL,
-    prompt: '服装拆解：识别组件清单（分析）', size: 'auto', quality: 'auto',
+    prompt: scoped
+      ? `服装拆解：按范围识别组件（${[...scope.categories, scope.text].filter(Boolean).join('；')}）`
+      : '服装拆解：识别组件清单（分析）',
+    size: 'auto', quality: 'auto',
     refs: [], createdAt: now,
   });
   try {
@@ -850,13 +859,17 @@ async function analyzeCostumeComponents(request, response) {
     const text = await analyzeImage({
       imageBytes: normalized, mime: 'image/webp',
       baseUrl: VISION_BASE_URL, apiKey: VISION_API_KEY, model: VISION_MODEL,
-      prompt: COSTUME_COMPONENTS_PROMPT,
+      prompt: buildCostumeComponentsPrompt(scope),
     });
-    const components = parseCostumeComponents(text);
-    if (!components.length)
+    const components = filterComponentsByScope(parseCostumeComponents(text), scope);
+    if (!components.length && !scoped)
       throw new ApiError(502, 'components_not_found', '未能从图中识别出服装组件，请换一张更清晰的服装图重试。');
+    // 指定范围未找到：识别本身成功，返回空清单（计 1 次），前端提示并可手动添加。
     store.updateStatus(id, 'succeeded');
-    return json(response, 200, { components, remaining: store.remaining(), dailyLimit: store.dailyLimit });
+    return json(response, 200, {
+      components, scope, notFound: scoped && !components.length,
+      remaining: store.remaining(), dailyLimit: store.dailyLimit,
+    });
   } catch (error) {
     const failure = error instanceof DescribeError
       ? new ApiError(error.status, 'provider_failed', error.detail, error.source)

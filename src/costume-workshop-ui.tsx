@@ -31,6 +31,11 @@ import { generationCopy } from './generation-copy';
 import {
   analyzeCostumeComponents,
   anyComponentRunning,
+  buildScopePayload,
+  COMPONENT_TYPES,
+  componentAdded,
+  SCOPE_CATEGORIES,
+  toggleScopeCategory,
   componentExtractionPrompt,
   componentFailed,
   componentPhase,
@@ -54,7 +59,19 @@ import {
   selectedComponentCount,
   unsavedComponents,
 } from './costume-workshop';
-import type { CostumeComponent, FusionItem, FusionMode } from './costume-workshop';
+import type { CostumeComponent, FusionItem, FusionMode, ScopeCategory } from './costume-workshop';
+
+const scopeCategoryLabel: Record<Lang, Record<string, string>> = {
+  zh: { 上衣: '上衣', 下装: '下装', 外套: '外套', 鞋履: '鞋履', 配饰: '配饰' },
+  en: { 上衣: 'Tops', 下装: 'Bottoms', 外套: 'Outerwear', 鞋履: 'Shoes', 配饰: 'Accessories' },
+};
+const componentTypeLabel: Record<Lang, Record<string, string>> = {
+  zh: Object.fromEntries(COMPONENT_TYPES.map((type) => [type, type])),
+  en: {
+    上衣: 'Top', 下装: 'Bottom', 外套: 'Outerwear', 连衣裙: 'Dress', 鞋履: 'Shoes',
+    包袋: 'Bag', 帽子: 'Hat', 配饰: 'Accessory', 其他: 'Other',
+  },
+};
 import type { Lang, Reference } from './types';
 
 const copy = {
@@ -72,6 +89,16 @@ const copy = {
     recognize: '识别组件',
     recognizing: '识别中…',
     recognizeQuota: '识别组件消耗 1 次每日额度，失败自动回补。',
+    scopeLabel: '解析范围',
+    scopeAll: '全部',
+    scopeHint: '可只解析图片里的部分服装：点选类别（可多选），或自由描述指定部分；选「全部」识别整套。',
+    scopeTextPlaceholder: '自由指定，如：只解析红色连衣裙和帽子 / 只看下半身',
+    scopeNotFound: '未找到指定范围内的服装，可调整范围重新识别，或在下方手动添加组件直接提取。',
+    manualAdd: '手动添加组件',
+    manualName: '组件名称',
+    manualNamePlaceholder: '如：红色连衣裙',
+    manualType: '类型',
+    manualAddButton: '添加',
     components: '组件清单',
     extract: '拆解提取',
     extractQuota: (n: number) => `将串行提取 ${n} 件，每件消耗 1 次额度，失败各自回补；已提取成功的不重复扣。`,
@@ -143,6 +170,16 @@ const copy = {
     recognize: 'Recognize items',
     recognizing: 'Recognizing…',
     recognizeQuota: 'Recognition uses 1 daily credit, refunded on failure.',
+    scopeLabel: 'Parse scope',
+    scopeAll: 'All',
+    scopeHint: 'Parse only part of the outfit: pick categories (multi-select) or describe the part freely; choose All for the whole outfit.',
+    scopeTextPlaceholder: 'Free text, e.g. only the red dress and hat / lower half only',
+    scopeNotFound: 'No garment found in the specified scope. Adjust the scope and retry, or add an item manually below to extract it directly.',
+    manualAdd: 'Add item manually',
+    manualName: 'Item name',
+    manualNamePlaceholder: 'e.g. red dress',
+    manualType: 'Type',
+    manualAddButton: 'Add',
     components: 'Item list',
     extract: 'Extract items',
     extractQuota: (n: number) => `Extracts ${n} item${n > 1 ? 's' : ''} serially, 1 credit each, failures refunded; finished items are not re-charged.`,
@@ -315,6 +352,11 @@ export function CostumeWorkshopPage({
   const [sourceError, setSourceError] = useState('');
   const [recognizing, setRecognizing] = useState(false);
   const [recognizeError, setRecognizeError] = useState('');
+  const [scopeCategories, setScopeCategories] = useState<ScopeCategory[]>([]);
+  const [scopeText, setScopeText] = useState('');
+  const [scopeNotFound, setScopeNotFound] = useState(false);
+  const [manualName, setManualName] = useState('');
+  const [manualType, setManualType] = useState<string>('上衣');
   const [components, setComponents] = useState<CostumeComponent[]>([]);
   const [resultFiles, setResultFiles] = useState<Record<string, File>>({});
   const [resultPreviews, setResultPreviews] = useState<Record<string, string>>({});
@@ -381,6 +423,7 @@ export function CostumeWorkshopPage({
       return {};
     });
     setRecognizeError('');
+    setScopeNotFound(false);
   }
 
   async function chooseSourceFile(file: File | undefined) {
@@ -437,8 +480,11 @@ export function CostumeWorkshopPage({
       const input = sourceFile
         ? sourceFile
         : { imageUrl: frontVariant(sourceRef!).original || frontVariant(sourceRef!).image };
-      const result = await analyzeCostumeComponents(input);
+      const result = await analyzeCostumeComponents(
+        input, buildScopePayload(scopeCategories, scopeText),
+      );
       if (id !== runId.current) return;
+      setScopeNotFound(Boolean(result.notFound) || result.components.length === 0);
       setComponents(componentsFromAnalysis(result.components));
       setResultFiles({});
       setResultPreviews((old) => {
@@ -762,11 +808,45 @@ export function CostumeWorkshopPage({
               {recognizeError && <p className="studio-inline-error analyze-error" role="alert">{recognizeError}</p>}
             </div>
           </div>
+          <div className="workshop-scope">
+            <span className="workshop-scope-label">{t.scopeLabel}</span>
+            <div className="workshop-scope-chips" role="group" aria-label={t.scopeLabel}>
+              <button
+                type="button"
+                className={!scopeCategories.length && !scopeText.trim() ? 'active' : ''}
+                aria-pressed={!scopeCategories.length && !scopeText.trim()}
+                disabled={recognizing}
+                onClick={() => { setScopeCategories([]); setScopeText(''); }}
+              >{t.scopeAll}</button>
+              {SCOPE_CATEGORIES.map((category) => (
+                <button
+                  key={category}
+                  type="button"
+                  className={scopeCategories.includes(category) ? 'active' : ''}
+                  aria-pressed={scopeCategories.includes(category)}
+                  disabled={recognizing}
+                  onClick={() => setScopeCategories((old) => toggleScopeCategory(old, category))}
+                >{scopeCategoryLabel[lang][category]}</button>
+              ))}
+            </div>
+            <input
+              className="workshop-scope-text"
+              value={scopeText}
+              placeholder={t.scopeTextPlaceholder}
+              aria-label={t.scopeTextPlaceholder}
+              disabled={recognizing}
+              onChange={(e) => setScopeText(e.target.value)}
+            />
+            <p className="analyze-quota">{t.scopeHint}</p>
+          </div>
           <h3 className="workshop-subtitle">{t.orPickLibrary}</h3>
           <LibraryPicker lang={lang} items={items} onPick={(item) => void pickSourceRef(item)} />
 
-          {components.length > 0 && (
+          {(components.length > 0 || scopeNotFound) && (
             <>
+              {scopeNotFound && components.length === 0 && (
+                <p className="studio-inline-error analyze-error" role="status">{t.scopeNotFound}</p>
+              )}
               <div className="workshop-components-head">
                 <h3 className="workshop-subtitle">{t.components}（{selectedComponentCount(components)}/{components.length}）</h3>
                 <div className="workshop-components-actions">
@@ -793,6 +873,36 @@ export function CostumeWorkshopPage({
                 </div>
                 <p className="analyze-quota">{t.extractQuota(pendingCount)}</p>
               </div>
+              <form
+                className="workshop-manual-add"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!manualName.trim()) return;
+                  setComponents((old) => componentAdded(old, manualName, manualType));
+                  setManualName('');
+                }}
+              >
+                <span className="workshop-scope-label">{t.manualAdd}</span>
+                <label>
+                  <span>{t.manualName}</span>
+                  <input
+                    value={manualName}
+                    placeholder={t.manualNamePlaceholder}
+                    onChange={(e) => setManualName(e.target.value)}
+                  />
+                </label>
+                <label>
+                  <span>{t.manualType}</span>
+                  <select value={manualType} onChange={(e) => setManualType(e.target.value)}>
+                    {COMPONENT_TYPES.map((type) => (
+                      <option key={type} value={type}>{componentTypeLabel[lang][type]}</option>
+                    ))}
+                  </select>
+                </label>
+                <button type="submit" className="secondary-button" disabled={!manualName.trim()}>
+                  {t.manualAddButton}
+                </button>
+              </form>
               <div className="analyze-grid workshop-grid">
                 {components.map((component) => (
                   <article className="analyze-card" key={component.id} aria-label={component.label}>

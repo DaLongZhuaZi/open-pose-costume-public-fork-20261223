@@ -85,6 +85,62 @@ export const unsavedComponents = (list: CostumeComponent[]) =>
 export const anyComponentRunning = (list: CostumeComponent[]) =>
   list.some((item) => item.status === 'running');
 
+// 解析范围：快捷类别 chips（多选）+ 自由文本；都空 = 全部。
+export const SCOPE_CATEGORIES = ['上衣', '下装', '外套', '鞋履', '配饰'] as const;
+export type ScopeCategory = (typeof SCOPE_CATEGORIES)[number];
+
+export interface CostumeScope {
+  categories: ScopeCategory[];
+  text: string;
+}
+
+export function toggleScopeCategory(list: ScopeCategory[], category: ScopeCategory): ScopeCategory[] {
+  return list.includes(category)
+    ? list.filter((item) => item !== category)
+    : SCOPE_CATEGORIES.filter((item) => item === category || list.includes(item));
+}
+
+// 全部（无类别无文本）不传 scope，后端走全量识别。
+export function buildScopePayload(
+  categories: ScopeCategory[], text: string,
+): CostumeScope | undefined {
+  const trimmed = text.trim().slice(0, 200);
+  if (!categories.length && !trimmed) return undefined;
+  return { categories: [...categories], text: trimmed };
+}
+
+export const COMPONENT_TYPES = [
+  '上衣', '下装', '外套', '连衣裙', '鞋履', '包袋', '帽子', '配饰', '其他',
+] as const;
+
+// 手动添加组件（应对识别漏检指定部分）：与识别项同构，可直接勾选提取。
+export function manualComponent(label: string, type: string): CostumeComponent | null {
+  const name = label.trim().slice(0, 60);
+  if (!name) return null;
+  return {
+    id: `comp-${++componentSeq}`,
+    type: (COMPONENT_TYPES as readonly string[]).includes(type) ? type : '其他',
+    label: name,
+    description: '',
+    selected: true,
+    status: 'idle',
+    phase: '',
+    queuePosition: 0,
+    error: '',
+    savedId: '',
+    saving: false,
+    startedAt: 0,
+    finishedAt: 0,
+  };
+}
+
+export function componentAdded(
+  list: CostumeComponent[], label: string, type: string,
+): CostumeComponent[] {
+  const item = manualComponent(label, type);
+  return item ? [...list, item] : list;
+}
+
 // 单品提取提示词：只提取该组件，去人去其他衣物，白底单品图。
 export function componentExtractionPrompt(component: Pick<CostumeComponent, 'type' | 'label' | 'description'>): string {
   return `From the attached outfit image, extract ONLY this single clothing item: ${component.label} (${component.type})${component.description ? ` — ${component.description}` : ''}.
@@ -174,7 +230,12 @@ Requirements: every item appears exactly once, arranged by outfit logic as a whi
 // 识别组件接口（计 1 次额度，失败回补，上游原文透传）。
 export async function analyzeCostumeComponents(
   input: File | { imageUrl: string },
-): Promise<{ components: { type: string; label: string; description: string }[]; remaining: number }> {
+  scope?: CostumeScope,
+): Promise<{
+  components: { type: string; label: string; description: string }[];
+  remaining: number;
+  notFound?: boolean;
+}> {
   const token = getSiteToken();
   if (!token) throw Error('login_required');
   const base = (import.meta.env.VITE_IMAGE_JOB_API_URL || '/api').replace(/\/+$/, '');
@@ -183,10 +244,11 @@ export async function analyzeCostumeComponents(
   if (input instanceof File) {
     const form = new FormData();
     form.set('image', input, input.name || 'costume.png');
+    if (scope) form.set('scope', JSON.stringify(scope));
     body = form;
   } else {
     headers['Content-Type'] = 'application/json';
-    body = JSON.stringify({ image_url: input.imageUrl });
+    body = JSON.stringify({ image_url: input.imageUrl, ...(scope ? { scope } : {}) });
   }
   const response = await fetch(`${base}/costume-components/analyze`, {
     method: 'POST',
