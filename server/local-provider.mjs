@@ -20,7 +20,26 @@ export function localSizeFor(size) {
   return LOCAL_SIZES[size] || LOCAL_SIZES.auto;
 }
 
-export function buildComfyWorkflow({ prompt, size, imageNames = [], seed = randomInt(0, 2 ** 31) }) {
+// 本地 Qwen-Image-2.1 专用画质增补（与云端 Gemini 提示词分开，云端不动）。
+// 只修脏感/噪点/肤质，不美化、不改长相身材肤色深浅（保真铁律）。
+export const LOCAL_SKIN_SEGMENT =
+  '【本地画质】皮肤干净通透、肤色均匀，细腻真实的皮肤纹理与自然毛孔，柔和均匀的光线，画面干净无噪点、无脏感；' +
+  'clean clear skin, even skin tone, fine natural skin texture, soft even lighting, clean image. ' +
+  '不改变人物长相、身材比例与肤色深浅。';
+export const LOCAL_CLEAN_SEGMENT =
+  '【本地画质】画面干净通透、色彩均匀，柔和均匀的光线，无噪点、无脏感；clean image, even colors, soft even lighting.';
+export const LOCAL_NEGATIVE =
+  '多人，拼贴，文字，水印，低质量，变形，模糊，脏皮肤，肤色不均，斑驳，噪点，颗粒感，塑料皮肤，蜡像感，油腻反光，' +
+  'dirty skin, blotchy skin, uneven skin tone, noisy, grainy, plastic skin, waxy skin, blurry';
+const PERSON_CATEGORIES = new Set(['studio', 'character-sheet', 'mcp', 'other', '']);
+export function localPromptFor(prompt, category = '') {
+  const anime = /二次元|2D Japanese anime/.test(prompt);
+  if (anime) return `${prompt}\n${LOCAL_CLEAN_SEGMENT}`;
+  if (PERSON_CATEGORIES.has(category || '')) return `${prompt}\n${LOCAL_SKIN_SEGMENT}`;
+  return `${prompt}\n${LOCAL_CLEAN_SEGMENT}`;
+}
+
+export function buildComfyWorkflow({ prompt, size, imageNames = [], seed = randomInt(0, 2 ** 31), category = '' }) {
   const [width, height] = localSizeFor(size);
   const workflow = {
     1: { class_type: 'UnetLoaderGGUF', inputs: { unet_name: 'qwen-image-2.1-Q4_K_M.gguf' } },
@@ -36,8 +55,8 @@ export function buildComfyWorkflow({ prompt, size, imageNames = [], seed = rando
       inputs: {
         clip: ['3', 0],
         vae: ['4', 0],
-        prompt,
-        negative_prompt: '多人，拼贴，文字，水印，低质量，变形，模糊',
+        prompt: localPromptFor(prompt, category),
+        negative_prompt: LOCAL_NEGATIVE,
         resolution: 768,
       },
     },
@@ -60,6 +79,37 @@ export function buildComfyWorkflow({ prompt, size, imageNames = [], seed = rando
     8: { class_type: 'VAEDecode', inputs: { samples: ['7', 0], vae: ['4', 0] } },
     9: { class_type: 'SaveImage', inputs: { images: ['8', 0], filename_prefix: 'opc/local' } },
   };
+  // Viggle Turbo v0.3 6步 CFG1 为本地默认（实测三参考309s vs 定版411s，肤质/保真不降）；
+  // 角色标准图多角度保真优先，保留20步定版。Turbo 无 CFG，负面词不生效，靠正向增补段。
+  if (category !== 'character-sheet') {
+    workflow[12] = {
+      class_type: 'ViggleTurboLora',
+      inputs: {
+        model: ['2', 0],
+        lora_name: 'Qwen-Image-2.1-viggle-turbo-v0.3-6step-lora-r128.safetensors',
+        strength: 1.0,
+      },
+    };
+    workflow[13] = {
+      class_type: 'ViggleTurboSigmas',
+      inputs: { latent: imageNames.length ? ['5', 2] : ['6', 0], nodes: '1.0, 0.9375, 0.875, 0.75, 0.5, 0.25' },
+    };
+    workflow[14] = { class_type: 'KSamplerSelect', inputs: { sampler_name: 'euler' } };
+    workflow[7] = {
+      class_type: 'SamplerCustom',
+      inputs: {
+        model: ['12', 0],
+        add_noise: true,
+        noise_seed: seed,
+        cfg: 1,
+        positive: ['5', 0],
+        negative: ['5', 0],
+        sampler: ['14', 0],
+        sigmas: ['13', 0],
+        latent_image: imageNames.length ? ['5', 2] : ['6', 0],
+      },
+    };
+  }
   if (!imageNames.length)
     workflow[6] = {
       class_type: 'EmptyLatentImage',
@@ -132,7 +182,7 @@ export async function callLocalComfy({ base, job, images, onStatus }) {
     imageNames.push(payload.name);
   }
 
-  const workflow = buildComfyWorkflow({ prompt: job.prompt, size: job.size, imageNames });
+  const workflow = buildComfyWorkflow({ prompt: job.prompt, size: job.size, imageNames, category: job.category || '' });
   const submitted = await comfyFetch(base, '/prompt', {
     method: 'POST',
     signal,
