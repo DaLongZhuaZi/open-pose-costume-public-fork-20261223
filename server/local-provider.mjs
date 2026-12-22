@@ -167,7 +167,10 @@ export function buildComfyWorkflow({ prompt, size, imageNames = [], seed = rando
       inputs: { width, height, batch_size: 1 },
     };
   imageNames.forEach((name, index) => {
-    const nodeId = String(10 + index);
+    // LoadImage 节点从 20 起编号：12/13/14 是 Turbo 节点，10 起编号时
+    // 第 3 张参考图会覆盖 ViggleTurboLora（SamplerCustom model 收到 IMAGE，
+    // ComfyUI validation 400，2026-12-23 studio 三参考实发）。
+    const nodeId = String(20 + index);
     workflow[nodeId] = { class_type: 'LoadImage', inputs: { image: name } };
     workflow[5].inputs[`images.image_${index + 1}`] = [nodeId, 0];
   });
@@ -242,9 +245,14 @@ export async function callLocalComfy({ base, job, images, onStatus }) {
     body: JSON.stringify({ prompt: workflow, client_id: 'opc-api' }),
   }, 60_000);
   const submitPayload = await submitted.json().catch(() => null);
-  if (!submitted.ok || !submitPayload?.prompt_id)
+  if (!submitted.ok || !submitPayload?.prompt_id) {
+    // node_errors 里才有具体哪个节点/输入不合法，一并带出便于定位（截断防超长）。
+    const nodeErrors = submitPayload?.node_errors
+      ? ` node_errors=${JSON.stringify(submitPayload.node_errors).slice(0, 600)}`
+      : '';
     throw new LocalProviderError(submitted.status || 502,
-      `本地 ComfyUI 提交失败 HTTP ${submitted.status}：${JSON.stringify(submitPayload?.error || submitPayload || {}).slice(0, 400)}`);
+      `本地 ComfyUI 提交失败 HTTP ${submitted.status}：${JSON.stringify(submitPayload?.error || submitPayload || {}).slice(0, 400)}${nodeErrors}`);
+  }
   const promptId = submitPayload.prompt_id;
   onStatus?.('generating');
 

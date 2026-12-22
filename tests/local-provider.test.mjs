@@ -17,10 +17,16 @@ test('three-reference workflow wires images.image_1..3 and encoder latent', () =
     seed: 42,
   });
   assert.equal(wf[5].class_type, 'TextEncodeQwenImage21');
-  assert.deepEqual(wf[5].inputs['images.image_1'], ['10', 0]);
-  assert.deepEqual(wf[5].inputs['images.image_2'], ['11', 0]);
-  assert.deepEqual(wf[5].inputs['images.image_3'], ['12', 0]);
-  assert.equal(wf[10].inputs.image, 'a.webp');
+  assert.deepEqual(wf[5].inputs['images.image_1'], ['20', 0]);
+  assert.deepEqual(wf[5].inputs['images.image_2'], ['21', 0]);
+  assert.deepEqual(wf[5].inputs['images.image_3'], ['22', 0]);
+  assert.equal(wf[20].inputs.image, 'a.webp');
+  // 回归：LoadImage 不得覆盖 Turbo 节点 12/13/14（三参考时 SamplerCustom
+  // model 曾收到 IMAGE 被 ComfyUI validation 400 拒绝，2026-12-23 实发）。
+  assert.equal(wf[12].class_type, 'ViggleTurboLora');
+  assert.equal(wf[13].class_type, 'ViggleTurboSigmas');
+  assert.equal(wf[14].class_type, 'KSamplerSelect');
+  assert.deepEqual(wf[7].inputs.model, ['12', 0]);
   assert.deepEqual(wf[7].inputs.latent_image, ['5', 2]);
   assert.equal(wf[7].class_type, 'SamplerCustom'); // 默认 Turbo 6步
   assert.equal(wf[1].inputs.unet_name, 'qwen-image-2.1-Q4_K_M.gguf');
