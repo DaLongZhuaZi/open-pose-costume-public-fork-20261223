@@ -1,7 +1,7 @@
 import type { Lang, Reference } from './types';
 import vocabulary from '../data/vocabulary.json';
 
-export type View = 'all' | 'pose' | 'costume' | 'character' | 'saved' | 'studio' | 'analyze' | 'workshop';
+export type View = 'all' | 'pose' | 'costume' | 'character' | 'saved' | 'studio' | 'analyze' | 'workshop' | 'gallery';
 export type Sort = 'curated' | 'name' | 'code';
 export const angles = ['front', 'high', 'low', 'side', 'diag'] as const;
 export const subjectTagIds = ['female', 'male', 'model', 'dance'] as const;

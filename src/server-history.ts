@@ -5,6 +5,7 @@ import type { Kind, Reference } from './types';
 export interface ServerHistoryItem {
   id: string;
   route: string;
+  category: string;
   model: string;
   prompt: string;
   references: Array<{ kind: string; id: string; type: string }>;
@@ -28,6 +29,7 @@ export interface ServerHistoryPage {
   total: number;
   pages: number;
   items: ServerHistoryItem[];
+  categories?: Record<string, number>;
 }
 
 export interface SiteStats {
@@ -65,6 +67,17 @@ async function apiFetch(path: string, init: RequestInit = {}): Promise<Response>
 
 export async function fetchServerHistory(page = 1, limit = 20): Promise<ServerHistoryPage> {
   return (await apiFetch(`/history?page=${page}&limit=${limit}`)).json();
+}
+
+// 图库：成功且有图，按功能渠道分类筛选，附各分类计数。
+export async function fetchGallery(
+  page = 1,
+  limit = 24,
+  category = 'all',
+): Promise<ServerHistoryPage> {
+  const query = new URLSearchParams({ page: String(page), limit: String(limit), status: 'succeeded' });
+  if (category && category !== 'all') query.set('category', category);
+  return (await apiFetch(`/history?${query}`)).json();
 }
 
 export async function fetchSiteStats(): Promise<SiteStats> {

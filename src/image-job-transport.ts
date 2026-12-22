@@ -40,6 +40,7 @@ export interface JobApiOptions {
   authToken?: string;
   providerKey?: string;
   onJobStatus?: (status: JobPhase, queuePosition?: number) => void;
+  category?: string;
 }
 
 export async function generateWithJobApi(
@@ -67,6 +68,7 @@ export async function generateWithJobApi(
   form.set('prompt', prompt.trim());
   form.set('size', config.size);
   form.set('quality', config.quality);
+  if (options.category) form.set('category', options.category);
 
   references.forEach((reference, index) => {
     if ('file' in reference) {

@@ -449,9 +449,10 @@ async function runWorkshopGeneration(
   signal: AbortSignal,
   onJobStatus: (phase: string, queuePosition?: number) => void,
   extraFiles: File[] = [],
+  category = 'other',
 ): Promise<File> {
   if (source.file && !extraFiles.length) {
-    return extractUploadedReference({ ...config, size }, source.file, kind, prompt, signal, fetch, { onJobStatus });
+    return extractUploadedReference({ ...config, size }, source.file, kind, prompt, signal, fetch, { onJobStatus, category });
   }
   const references: ImageReference[] = source.ref
     ? [{ kind, title: source.ref.title, keywords: source.ref.keywords, variant: frontVariant(source.ref) }]
@@ -459,7 +460,7 @@ async function runWorkshopGeneration(
       ? [uploadedReference(source.file, kind, `${kind}-upload`)]
       : [];
   extraFiles.forEach((file, index) => references.push(uploadedReference(file, kind, `${kind}-extra-${index}`)));
-  const result = await generateReferenceImage({ ...config, size }, references, prompt, signal, fetch, { onJobStatus });
+  const result = await generateReferenceImage({ ...config, size }, references, prompt, signal, fetch, { onJobStatus, category });
   return resultToFile(result, `${kind}-workshop`, kind);
 }
 
@@ -540,7 +541,8 @@ export function PoseWorkshopPage(props: PageProps) {
     setError('');
     try {
       const file = await runWorkshopGeneration(config, from, 'pose', prompt, '1024x1536', ctrl.signal,
-        (p) => setPhase(p === 'queued' ? t.queued : p === 'retrying' ? t.retrying : t.running));
+        (p) => setPhase(p === 'queued' ? t.queued : p === 'retrying' ? t.retrying : t.running), [],
+        kind === 'tweak' ? 'pose-tweak' : 'pose-extract');
       if (ctrl.signal.aborted) return;
       setResultFile(file);
       setResultPreview(URL.createObjectURL(file));
@@ -797,7 +799,8 @@ export function CharacterWorkshopPage(props: PageProps) {
         extraFiles.push(await cropFaceFile(sourceFile, faceCrop));
       }
       const file = await runWorkshopGeneration(config, source, 'character', prompt, '1536x1024', ctrl.signal,
-        (p) => setPhase(p === 'queued' ? t.queued : p === 'retrying' ? t.retrying : t.running), extraFiles);
+        (p) => setPhase(p === 'queued' ? t.queued : p === 'retrying' ? t.retrying : t.running), extraFiles,
+        'character-sheet');
       if (ctrl.signal.aborted) return;
       setResultFile(file);
       setResultPreview(URL.createObjectURL(file));

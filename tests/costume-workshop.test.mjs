@@ -78,16 +78,17 @@ test('fusion list: add dedupe cap, move, remove, ready range, prompt', () => {
   assert.match(prompt, /不出现人物/);
 });
 
-test('workshop copy quota and bottom nav has five items including workshop', () => {
+test('workshop copy quota and bottom nav has six items including workshop and gallery', () => {
   assert.match(workshopCopy.zh.recognizeQuota, /1 次/);
   assert.match(workshopCopy.zh.extractQuota(3), /3 件/);
   assert.match(workshopCopy.zh.fuseQuota, /1 次/);
   const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
   const nav = app.slice(app.indexOf('mobile-bottom-nav'), app.indexOf('</nav>', app.indexOf('mobile-bottom-nav')));
-  assert.equal((nav.match(/<button/g) || []).length, 5);
+  assert.equal((nav.match(/<button/g) || []).length, 6);
+  assert.match(nav, /galleryCopy\[lang\]\.title/);
   assert.match(nav, /workshopsCopy\[lang\]\.title/);
   const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
-  assert.match(css, /\.mobile-bottom-nav \{ grid-template-columns: repeat\(5, minmax\(0, 1fr\)\); \}/);
+  assert.match(css, /\.mobile-bottom-nav \{ grid-template-columns: repeat\(6, minmax\(0, 1fr\)\);/);
 });
 
 test('partial fusion: part list logic, ready gate, prompt takes only named parts', () => {

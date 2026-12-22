@@ -262,6 +262,7 @@ export function ImageAnalysisPage({
           controller.signal,
           fetch,
           {
+            category: 'analyze',
             onJobStatus: (phase, queuePosition) => {
               if (id === runId.current)
                 setLanes((old) => lanePhase(old, key, phase, queuePosition));

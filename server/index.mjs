@@ -496,6 +496,8 @@ async function submitJob(request, response) {
   const prompt = textField(form, 'prompt', 20_000);
   const size = textField(form, 'size', 30);
   const quality = textField(form, 'quality', 20);
+  const categoryRaw = form.get('category');
+  const category = typeof categoryRaw === 'string' ? categoryRaw.trim().slice(0, 40) : '';
   if (!['1024x1024', '1024x1536', '1536x1024', '2048x2048', 'auto'].includes(size))
     throw new ApiError(400, 'invalid_size');
   if (!['auto', 'low', 'medium', 'high'].includes(quality))
@@ -554,7 +556,7 @@ async function submitJob(request, response) {
   if (route === 'site' && store.remaining() <= 0)
     throw new ApiError(429, 'daily_limit_reached', `今日本站生成额度已用完（每日 ${store.dailyLimit} 次），请明天再试或切换 OpenWego 免费生成。`);
   store.insert({
-    id, route, model: route === 'site' ? siteModel() : model, prompt, size, quality,
+    id, route, model: route === 'site' ? siteModel() : model, prompt, size, quality, category,
     refs: references.map((r) => ({ kind: r.kind, id: r.id || '', type: r.type })),
     createdAt: now,
   });
@@ -991,6 +993,8 @@ const server = createServer(async (request, response) => {
       return json(response, 200, store.list({
         page: Number(url.searchParams.get('page') || 1),
         limit: Number(url.searchParams.get('limit') || 20),
+        status: url.searchParams.get('status') || '',
+        category: url.searchParams.get('category') || '',
       }));
     }
     const historyMatch = url.pathname.match(/^\/api\/history\/([0-9a-f-]{36})(\/image)?$/i);

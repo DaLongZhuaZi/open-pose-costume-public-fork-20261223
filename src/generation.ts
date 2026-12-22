@@ -527,7 +527,7 @@ export async function generateReferenceImage(
   prompt: string,
   signal: AbortSignal,
   fetcher: typeof fetch = fetch,
-  options: { onJobStatus?: (status: JobPhase, queuePosition?: number) => void } = {},
+  options: { onJobStatus?: (status: JobPhase, queuePosition?: number) => void; category?: string } = {},
 ): Promise<string> {
   const valid = normalizeImageConfig(config);
   if (!prompt.trim()) throw new ImageGenerationError('missingReference'); // 零参考=纯文字生图（角色工坊）
@@ -571,8 +571,8 @@ export async function generateReferenceImage(
       prompt,
       combined,
       service === 'site'
-        ? { route: 'site', authToken: siteToken, onJobStatus: options.onJobStatus }
-        : { authToken: siteToken, providerKey: valid.apiKey, onJobStatus: options.onJobStatus },
+        ? { route: 'site', authToken: siteToken, onJobStatus: options.onJobStatus, category: options.category || 'studio' }
+        : { authToken: siteToken, providerKey: valid.apiKey, onJobStatus: options.onJobStatus, category: options.category || 'studio' },
     ).catch((error) => {
       if (combined.aborted) throw error;
       const status = Number((error as { jobStatus?: unknown })?.jobStatus) || 0;

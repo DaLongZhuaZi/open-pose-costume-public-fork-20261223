@@ -26,7 +26,7 @@ export async function extractUploadedReference(
   prompt: string,
   signal: AbortSignal,
   fetcher: typeof fetch = fetch,
-  options: { onJobStatus?: (status: JobPhase, queuePosition?: number) => void } = {},
+  options: { onJobStatus?: (status: JobPhase, queuePosition?: number) => void; category?: string } = {},
 ): Promise<File> {
   const reference: UploadedImageReference = {
     kind,
@@ -48,7 +48,7 @@ export async function extractUploadedReference(
     prompt,
     signal,
     fetcher,
-    options,
+    { ...options, category: options.category || `${kind}-extract` },
   );
   signal.throwIfAborted();
   const response = await fetcher(source, {
@@ -71,7 +71,7 @@ export async function extractCostume(
   file: File,
   signal: AbortSignal,
   fetcher: typeof fetch = fetch,
-  options: { onJobStatus?: (status: JobPhase, queuePosition?: number) => void } = {},
+  options: { onJobStatus?: (status: JobPhase, queuePosition?: number) => void; category?: string } = {},
 ): Promise<File> {
   return extractUploadedReference(config, file, 'costume', costumeExtractionPrompt, signal, fetcher, options);
 }

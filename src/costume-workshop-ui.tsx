@@ -516,7 +516,7 @@ export function CostumeWorkshopPage({
       const prompt = componentExtractionPrompt(component);
       if (sourceFile) {
         file = await extractUploadedReference(
-          config, sourceFile, 'costume', prompt, controller.signal, fetch, { onJobStatus },
+          config, sourceFile, 'costume', prompt, controller.signal, fetch, { onJobStatus, category: 'costume-decompose' },
         );
       } else if (sourceRef) {
         const reference: ImageReference = {
@@ -527,7 +527,7 @@ export function CostumeWorkshopPage({
         };
         const source = await generateReferenceImage(
           { ...config, size: '1024x1536' }, [reference], prompt, controller.signal, fetch,
-          { onJobStatus },
+          { onJobStatus, category: 'costume-decompose' },
         );
         file = await resultToFile(source, `component-${component.id}`);
       } else {
@@ -692,7 +692,7 @@ export function CostumeWorkshopPage({
         fusionPrompt(fusionItems, supplement, lang, fusionMode, loadDimensionMode()),
         controller.signal,
         fetch,
-        { onJobStatus: (phase) => { if (id === runId.current) setFusionPhase(phase); } },
+        { category: 'costume-fusion', onJobStatus: (phase) => { if (id === runId.current) setFusionPhase(phase); } },
       );
       const file = await resultToFile(source, 'outfit-set');
       if (id !== runId.current) return;

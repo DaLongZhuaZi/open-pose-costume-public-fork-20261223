@@ -9,7 +9,7 @@ export async function extractPose(
   file: File,
   signal: AbortSignal,
   fetcher: typeof fetch = fetch,
-  options: { onJobStatus?: (status: JobPhase, queuePosition?: number) => void } = {},
+  options: { onJobStatus?: (status: JobPhase, queuePosition?: number) => void; category?: string } = {},
 ): Promise<File> {
   return extractUploadedReference(config, file, 'pose', poseExtractionPrompt, signal, fetcher, options);
 }

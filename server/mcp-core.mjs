@@ -338,13 +338,14 @@ export function createToolCaller({
     return { type: 'url', url: absolute(variant.original), kind: item.kind, id: variant.id };
   }
 
-  async function submitJob(refs, prompt, size = '1024x1536') {
+  async function submitJob(refs, prompt, size = '1024x1536', category = 'mcp') {
     const form = new FormData();
     form.set('route', 'site');
     form.set('model', 'nano-banana-3');
     form.set('prompt', prompt);
     form.set('size', size);
     form.set('quality', 'auto');
+    form.set('category', category);
     const manifest = refs.map((ref, index) => {
       if (ref.type === 'upload') {
         const field = `upload-${index}`;
@@ -452,8 +453,8 @@ export function createToolCaller({
     return { content, isError: job.status === 'failed' };
   }
 
-  async function runGeneration(refs, prompt, { size, wait = true, saveTo } = {}) {
-    const submitted = await submitJob(refs, prompt, size);
+  async function runGeneration(refs, prompt, { size, wait = true, saveTo, category } = {}) {
+    const submitted = await submitJob(refs, prompt, size, category);
     if (!wait)
       return { content: [{ type: 'text', text: JSON.stringify({ jobId: submitted.jobId, status: 'queued', remaining: submitted.remaining }, null, 2) }] };
     const job = await pollJob(submitted.jobId);
@@ -496,13 +497,13 @@ export function createToolCaller({
     async extract_costume(args = {}) {
       const ref = await resolveReference('costume', args.image);
       if (!ref) throw new ToolError('缺少 image。');
-      return runGeneration([ref], COSTUME_EXTRACTION_PROMPT, { size: '1024x1536', saveTo: args.save_to });
+      return runGeneration([ref], COSTUME_EXTRACTION_PROMPT, { size: '1024x1536', saveTo: args.save_to, category: 'costume-extract' });
     },
 
     async extract_pose(args = {}) {
       const ref = await resolveReference('pose', args.image);
       if (!ref) throw new ToolError('缺少 image。');
-      return runGeneration([ref], POSE_EXTRACTION_PROMPT, { size: '1024x1536', saveTo: args.save_to });
+      return runGeneration([ref], POSE_EXTRACTION_PROMPT, { size: '1024x1536', saveTo: args.save_to, category: 'pose-extract' });
     },
 
     async get_job(args = {}) {

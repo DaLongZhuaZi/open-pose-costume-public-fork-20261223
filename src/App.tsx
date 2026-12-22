@@ -19,7 +19,10 @@ import {
   Info,
   Layers2,
   LayoutPanelLeft,
+  Images,
   LoaderCircle,
+  Monitor,
+  Moon,
   PersonStanding,
   Plus,
   RotateCcw,
@@ -28,6 +31,7 @@ import {
   Search,
   Shirt,
   Sparkles,
+  Sun,
   UserRound,
   X,
 } from 'lucide-react';
@@ -43,6 +47,9 @@ import { CharacterWorkshopPage, PoseWorkshopPage, workshopsCopy } from './worksh
 import { parseWorkshopTab } from './workshops';
 import type { WorkshopTab } from './workshops';
 import { studioCopy } from './studio-copy';
+import { GalleryPage, galleryCopy } from './gallery-ui';
+import { applyTheme, loadThemeMode, saveThemeMode, watchSystemTheme } from './theme';
+import type { ThemeMode } from './theme';
 import { extractCostume } from './costume-extraction';
 import { extractPose } from './pose-extraction';
 import { ExtractionDialog } from './costume-extraction-ui';
@@ -109,6 +116,25 @@ export default function App() {
       : storageGet('opc-language', navigator.language.startsWith('zh') ? 'zh' : 'en', isLanguage);
   });
   const t = copy[lang];
+  const [themeMode, setThemeMode] = useState<ThemeMode>(() => loadThemeMode());
+  const themeModeRef = useRef(themeMode);
+  themeModeRef.current = themeMode;
+  useEffect(() => {
+    applyTheme(themeModeRef.current);
+    return watchSystemTheme(() => themeModeRef.current);
+  }, []);
+  const cycleTheme = () => {
+    const next: ThemeMode =
+      themeMode === 'system' ? 'light' : themeMode === 'light' ? 'dark' : 'system';
+    setThemeMode(next);
+    saveThemeMode(next);
+  };
+  const themeLabel =
+    themeMode === 'system'
+      ? lang === 'zh' ? '主题：跟随系统' : 'Theme: system'
+      : themeMode === 'light'
+        ? lang === 'zh' ? '主题：浅色' : 'Theme: light'
+        : lang === 'zh' ? '主题：深色' : 'Theme: dark';
   const [showDomainNotice, setShowDomainNotice] = useState(() =>
     window.location.hostname === 'hongye007.github.io' &&
     !storageGet('opc-domain-notice-opt-out-v2', false, (value): value is boolean => typeof value === 'boolean'),
@@ -124,7 +150,7 @@ export default function App() {
   const [failed, setFailed] = useState(false);
   const [reload, setReload] = useState(0);
   const [view, setView] = useState<View>(
-    ['pose', 'costume', 'character', 'saved', 'studio', 'analyze', 'workshop'].includes(viewParam || '')
+    ['pose', 'costume', 'character', 'saved', 'studio', 'analyze', 'workshop', 'gallery'].includes(viewParam || '')
       ? (viewParam as View)
       : 'all',
   );
@@ -665,9 +691,11 @@ export default function App() {
         ? analyzeCopy[lang].title
         : view === 'workshop'
           ? workshopsCopy[lang].title
-          : navItems.find((item) => item.key === view)!.label;
+          : view === 'gallery'
+            ? galleryCopy[lang].title
+            : navItems.find((item) => item.key === view)!.label;
   const projectOpen = panel === 'project';
-  const mobileLibraryActive = !projectOpen && view !== 'studio' && view !== 'saved' && view !== 'analyze' && view !== 'workshop';
+  const mobileLibraryActive = !projectOpen && view !== 'studio' && view !== 'saved' && view !== 'analyze' && view !== 'workshop' && view !== 'gallery';
 
   function changeView(next: View) {
     setSelectedId(null);
@@ -1002,6 +1030,11 @@ export default function App() {
     setView('workshop');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
+  function openGallery() {
+    setPanel(null);
+    setView('gallery');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
   function chooseStudioReference(item: Reference, angle = 'front') {
     if (item.kind === 'costume' || item.kind === 'pose') {
       cancelExtraction();
@@ -1141,6 +1174,13 @@ export default function App() {
           <span>{workshopsCopy[lang].title}</span>
           <small>3</small>
         </button>
+        <button
+          className={`nav-item board-nav ${view === 'gallery' ? 'active' : ''}`}
+          onClick={openGallery}
+        >
+          <Images size={19} />
+          <span>{galleryCopy[lang].title}</span>
+        </button>
         <div className="sidebar-bottom">
           <div className="content-switch">
             <label>
@@ -1260,6 +1300,17 @@ export default function App() {
           <span>{workshopsCopy[lang].title}</span>
         </button>
         <button
+          className={!projectOpen && view === 'gallery' ? 'active' : ''}
+          aria-current={!projectOpen && view === 'gallery' ? 'page' : undefined}
+          onClick={() => {
+            openGallery();
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+        >
+          <Images size={21} strokeWidth={!projectOpen && view === 'gallery' ? 2.4 : 1.9} />
+          <span>{galleryCopy[lang].title}</span>
+        </button>
+        <button
           className={!projectOpen && view === 'saved' ? 'active' : ''}
           aria-current={!projectOpen && view === 'saved' ? 'page' : undefined}
           onClick={() => {
@@ -1322,6 +1373,20 @@ export default function App() {
               <Info size={17} />
             </button>
             <button
+              className="theme-button"
+              onClick={cycleTheme}
+              aria-label={themeLabel}
+              title={themeLabel}
+            >
+              {themeMode === 'system' ? (
+                <Monitor size={16} />
+              ) : themeMode === 'light' ? (
+                <Sun size={16} />
+              ) : (
+                <Moon size={16} />
+              )}
+            </button>
+            <button
               className="language-button"
               onClick={() => setLang(lang === 'zh' ? 'en' : 'zh')}
               aria-label={t.language}
@@ -1338,7 +1403,7 @@ export default function App() {
           </div>
         </header>
 
-        <main className={`library-main library-main-${view}`} hidden={view === 'studio' || view === 'analyze' || view === 'workshop'}>
+        <main className={`library-main library-main-${view}`} hidden={view === 'studio' || view === 'analyze' || view === 'workshop' || view === 'gallery'}>
           {showHero && (
             <section className="intro" aria-label={t.brand}>
               <div className="intro-copy">
@@ -1734,6 +1799,14 @@ export default function App() {
               ↑
             </button>
           </footer>
+        </main>
+        <main className="analyze-main" hidden={view !== 'gallery'}>
+          <GalleryPage
+            lang={lang}
+            active={view === 'gallery'}
+            onLoginRequired={() => setPanel('settings')}
+            notify={notify}
+          />
         </main>
         <main className="analyze-main" hidden={view !== 'analyze'}>
           <ImageAnalysisPage

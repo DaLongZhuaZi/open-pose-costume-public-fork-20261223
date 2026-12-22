@@ -3,6 +3,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import { classifyLegacyJob, normalizeCategory } from './job-category.mjs';
 
 export const TERMINAL_STATUSES = ['succeeded', 'failed', 'cancelled'];
 const ACTIVE_STATUSES = ['queued', 'generating'];
@@ -73,6 +74,8 @@ export class HistoryStore {
     );
     if (!columns.has('error_source')) this.db.exec('ALTER TABLE jobs ADD COLUMN error_source TEXT');
     if (!columns.has('error_status')) this.db.exec('ALTER TABLE jobs ADD COLUMN error_status INTEGER');
+    if (!columns.has('category')) this.db.exec('ALTER TABLE jobs ADD COLUMN category TEXT');
+    this.backfillCategories();
     this.markInterrupted();
   }
 
@@ -89,13 +92,25 @@ export class HistoryStore {
     return Number(result.changes || 0);
   }
 
-  insert({ id, route, model, prompt, refs, size, quality, createdAt }) {
+  // 旧记录无 category：按提示词特征回填功能渠道（图库分类用）。
+  backfillCategories() {
+    const rows = this.db
+      .prepare("SELECT id, route, prompt FROM jobs WHERE category IS NULL OR category=''")
+      .all();
+    if (!rows.length) return 0;
+    const update = this.db.prepare('UPDATE jobs SET category=? WHERE id=?');
+    for (const row of rows) update.run(classifyLegacyJob(row.prompt, row.route), row.id);
+    return rows.length;
+  }
+
+  insert({ id, route, model, prompt, refs, size, quality, createdAt, category }) {
     this.db
       .prepare(
-        `INSERT INTO jobs (id, route, model, prompt, refs, size, quality, status, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)`,
+        `INSERT INTO jobs (id, route, model, prompt, refs, size, quality, status, created_at, updated_at, category)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?)`,
       )
-      .run(id, route, model, prompt, JSON.stringify(refs || []), size, quality, createdAt, createdAt);
+      .run(id, route, model, prompt, JSON.stringify(refs || []), size, quality, createdAt, createdAt,
+        normalizeCategory(category, prompt, route));
   }
 
   // 状态流转；终态不被覆盖（取消已完成 job 不改历史）。
@@ -183,6 +198,7 @@ export class HistoryStore {
     return {
       id: row.id,
       route: row.route,
+      category: row.category || classifyLegacyJob(row.prompt, row.route),
       model: row.model,
       prompt: row.prompt,
       references: JSON.parse(row.refs || '[]'),
@@ -209,20 +225,50 @@ export class HistoryStore {
     };
   }
 
-  list({ page = 1, limit = 20 } = {}, now = Date.now()) {
+  list({ page = 1, limit = 20, status = '', category = '' } = {}, now = Date.now()) {
     const safeLimit = Math.min(100, Math.max(1, Math.floor(limit) || 20));
     const safePage = Math.max(1, Math.floor(page) || 1);
-    const total = Number(this.db.prepare('SELECT COUNT(*) AS n FROM jobs').get().n);
+    const where = [];
+    const params = [];
+    if (['queued', 'generating', 'succeeded', 'failed', 'cancelled'].includes(status)) {
+      where.push('status=?');
+      params.push(status);
+      // 图库只看有图的成功记录。
+      if (status === 'succeeded') where.push('(result_file IS NOT NULL OR result_url IS NOT NULL)');
+    }
+    if (category && category !== 'all') {
+      where.push('category=?');
+      params.push(category);
+    }
+    const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    const total = Number(
+      this.db.prepare(`SELECT COUNT(*) AS n FROM jobs ${clause}`).get(...params).n,
+    );
     const rows = this.db
-      .prepare('SELECT * FROM jobs ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?')
-      .all(safeLimit, (safePage - 1) * safeLimit);
+      .prepare(`SELECT * FROM jobs ${clause} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`)
+      .all(...params, safeLimit, (safePage - 1) * safeLimit);
     return {
       page: safePage,
       limit: safeLimit,
       total,
       pages: Math.max(1, Math.ceil(total / safeLimit)),
       items: rows.map((row) => this.rowToItem(row, now)),
+      categories: this.categoryCounts(),
     };
+  }
+
+  // 图库分类计数：成功且有图的记录按功能渠道统计。
+  categoryCounts() {
+    const counts = {};
+    for (const row of this.db
+      .prepare(
+        `SELECT category, COUNT(*) AS n FROM jobs
+         WHERE status='succeeded' AND (result_file IS NOT NULL OR result_url IS NOT NULL)
+         GROUP BY category`,
+      )
+      .all())
+      counts[row.category || 'other'] = Number(row.n);
+    return counts;
   }
 
   exportAll(now = Date.now()) {
