@@ -109,3 +109,25 @@ test('本地提取参考预处理：裁截图黑边+垫白边；生图类原样'
   const same = await preprocessLocalReference(shot, 'studio');
   assert.equal(same, shot);
 });
+
+import { buildUpscaleWorkflow } from '../server/local-provider.mjs';
+
+test('本地768+超分：独立第二任务4x-UltraSharp超分回缩净1.5倍，生成图谱不含超分节点', () => {
+  const up = buildUpscaleWorkflow('opc-x-orig.png');
+  assert.equal(up[1].class_type, 'LoadImage');
+  assert.equal(up[2].class_type, 'UpscaleModelLoader');
+  assert.equal(up[2].inputs.model_name, '4x-UltraSharp.pth');
+  assert.equal(up[3].class_type, 'ImageUpscaleWithModel');
+  assert.deepEqual(up[3].inputs.image, ['1', 0]);
+  assert.deepEqual(up[3].inputs.upscale_model, ['2', 0]);
+  assert.equal(up[4].class_type, 'ImageScaleBy');
+  assert.equal(up[4].inputs.upscale_method, 'lanczos');
+  assert.equal(up[4].inputs.scale_by, 0.375); // 4 * 0.375 = 净1.5倍
+  assert.deepEqual(up[5].inputs.images, ['4', 0]);
+  // 生成图谱不得含超分节点：同图谱预载超分模型会挤爆6GB显存致采样OOM（2026-12-23实发）
+  for (const cat of ['studio', 'character-sheet', 'pose-extract', '']) {
+    const wf = buildComfyWorkflow({ prompt: 'p', size: '1024x1536', imageNames: ['a.webp', 'b.webp', 'c.webp'], seed: 7, category: cat });
+    assert.ok(!Object.values(wf).some((n) => n.class_type === 'UpscaleModelLoader'), cat);
+    assert.deepEqual(wf[9].inputs.images, ['8', 0], cat);
+  }
+});

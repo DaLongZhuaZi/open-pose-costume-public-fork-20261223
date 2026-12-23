@@ -220,24 +220,35 @@ export async function checkLocalOnline(base, timeoutMs = 4000) {
   }
 }
 
-// images: webp Buffer 数组（prepareReferences 输出）。返回 data URL。
-export async function callLocalComfy({ base, job, images, onStatus }) {
-  const signal = job.controller.signal;
-  const imageNames = [];
-  for (const [index, rawImage] of images.entries()) {
-    const image = await preprocessLocalReference(rawImage, job.category || '');
-    const form = new FormData();
-    form.set('image', new Blob([image], { type: 'image/webp' }), `opc-${job.id}-${index + 1}.webp`);
-    form.set('overwrite', 'true');
-    const response = await comfyFetch(base, '/upload/image', { method: 'POST', body: form, signal }, 60_000);
-    const payload = await response.json().catch(() => null);
-    if (!response.ok || !payload?.name)
-      throw new LocalProviderError(response.status || 502,
-        `本地 ComfyUI 上传参考图失败 HTTP ${response.status}：${JSON.stringify(payload || {}).slice(0, 300)}`);
-    imageNames.push(payload.name);
-  }
+// 768+超分（用户 2026-12-23 批准）：4x-UltraSharp 原生 4 倍超分后 lanczos
+// 回缩 0.375，净交付约 1.5 倍原尺寸，锐而不假；提编码分辨率会同步放大
+// CPU 编码瓶颈，不取。超分独立成第二个 ComfyUI 任务在生成后提交：同图谱
+// 内 ComfyUI 会在采样前预载超分模型，6GB 显存被挤爆 SamplerCustom OOM
+// （2026-12-23 实发）；分开提交后模型管理自动腾显存。所有本地类别生效。
+export function buildUpscaleWorkflow(imageName) {
+  return {
+    1: { class_type: 'LoadImage', inputs: { image: imageName } },
+    2: { class_type: 'UpscaleModelLoader', inputs: { model_name: '4x-UltraSharp.pth' } },
+    3: { class_type: 'ImageUpscaleWithModel', inputs: { upscale_model: ['2', 0], image: ['1', 0] } },
+    4: { class_type: 'ImageScaleBy', inputs: { image: ['3', 0], upscale_method: 'lanczos', scale_by: 0.375 } },
+    5: { class_type: 'SaveImage', inputs: { images: ['4', 0], filename_prefix: 'opc/local-upscaled' } },
+  };
+}
 
-  const workflow = buildComfyWorkflow({ prompt: job.prompt, size: job.size, imageNames, category: job.category || '' });
+async function uploadToComfy(base, signal, buffer, filename, mime) {
+  const form = new FormData();
+  form.set('image', new Blob([buffer], { type: mime }), filename);
+  form.set('overwrite', 'true');
+  const response = await comfyFetch(base, '/upload/image', { method: 'POST', body: form, signal }, 60_000);
+  const payload = await response.json().catch(() => null);
+  if (!response.ok || !payload?.name)
+    throw new LocalProviderError(response.status || 502,
+      `本地 ComfyUI 上传图片失败 HTTP ${response.status}：${JSON.stringify(payload || {}).slice(0, 300)}`);
+  return payload.name;
+}
+
+// 提交一个 ComfyUI 任务并等到终态，返回 history entry；失败抛 LocalProviderError。
+async function runComfyPrompt(base, signal, workflow, timeoutMs, label) {
   const submitted = await comfyFetch(base, '/prompt', {
     method: 'POST',
     signal,
@@ -251,12 +262,10 @@ export async function callLocalComfy({ base, job, images, onStatus }) {
       ? ` node_errors=${JSON.stringify(submitPayload.node_errors).slice(0, 600)}`
       : '';
     throw new LocalProviderError(submitted.status || 502,
-      `本地 ComfyUI 提交失败 HTTP ${submitted.status}：${JSON.stringify(submitPayload?.error || submitPayload || {}).slice(0, 400)}${nodeErrors}`);
+      `本地 ComfyUI ${label}提交失败 HTTP ${submitted.status}：${JSON.stringify(submitPayload?.error || submitPayload || {}).slice(0, 400)}${nodeErrors}`);
   }
   const promptId = submitPayload.prompt_id;
-  onStatus?.('generating');
-
-  const deadline = Date.now() + 15 * 60 * 1000;
+  const deadline = Date.now() + timeoutMs;
   try {
     while (Date.now() < deadline) {
       await new Promise((resolve, reject) => {
@@ -267,29 +276,18 @@ export async function callLocalComfy({ base, job, images, onStatus }) {
       const history = await response.json().catch(() => null);
       const entry = history?.[promptId];
       if (!entry) continue;
+      const finished = entry.status?.completed || ['success', 'error'].includes(entry.status?.status_str);
+      if (!finished) continue;
       if (entry.status?.status_str === 'error') {
         const messages = (entry.status.messages || [])
           .filter(([kind]) => kind === 'execution_error')
           .map(([, data]) => `${data?.node_type || ''}: ${data?.exception_message || ''}`)
           .join('; ');
-        throw new LocalProviderError(502, `本地 ComfyUI 执行失败：${messages.slice(0, 400) || 'unknown error'}`);
+        throw new LocalProviderError(502, `本地 ComfyUI ${label}执行失败：${messages.slice(0, 400) || 'unknown error'}`);
       }
-      const output = entry.outputs?.['9']?.images?.[0];
-      if (output) {
-        const params = new URLSearchParams({
-          filename: output.filename,
-          subfolder: output.subfolder || '',
-          type: output.type || 'output',
-        });
-        const imageResponse = await comfyFetch(base, `/view?${params}`, { signal }, 60_000);
-        if (!imageResponse.ok)
-          throw new LocalProviderError(imageResponse.status, `本地 ComfyUI 取图失败 HTTP ${imageResponse.status}`);
-        const bytes = Buffer.from(await imageResponse.arrayBuffer());
-        const mime = bytes[0] === 0x89 ? 'image/png' : bytes[0] === 0xff ? 'image/jpeg' : 'image/webp';
-        return `data:${mime};base64,${bytes.toString('base64')}`;
-      }
+      return entry;
     }
-    throw new LocalProviderError(504, '本地 ComfyUI 生成超时（15 分钟），未自动切换云端。');
+    throw new LocalProviderError(504, `本地 ComfyUI ${label}超时，未自动切换云端。`);
   } catch (error) {
     if (signal.aborted) {
       // 取消：通知 ComfyUI 中断当前执行并清队列中的本任务（尽力而为）。
@@ -302,5 +300,55 @@ export async function callLocalComfy({ base, job, images, onStatus }) {
       }).catch(() => undefined);
     }
     throw error;
+  }
+}
+
+async function fetchComfyImage(base, signal, output) {
+  const params = new URLSearchParams({
+    filename: output.filename,
+    subfolder: output.subfolder || '',
+    type: output.type || 'output',
+  });
+  const imageResponse = await comfyFetch(base, `/view?${params}`, { signal }, 60_000);
+  if (!imageResponse.ok)
+    throw new LocalProviderError(imageResponse.status, `本地 ComfyUI 取图失败 HTTP ${imageResponse.status}`);
+  return Buffer.from(await imageResponse.arrayBuffer());
+}
+
+function toDataUrl(bytes) {
+  const mime = bytes[0] === 0x89 ? 'image/png' : bytes[0] === 0xff ? 'image/jpeg' : 'image/webp';
+  return `data:${mime};base64,${bytes.toString('base64')}`;
+}
+
+// images: webp Buffer 数组（prepareReferences 输出）。返回 data URL。
+export async function callLocalComfy({ base, job, images, onStatus }) {
+  const signal = job.controller.signal;
+  const imageNames = [];
+  for (const [index, rawImage] of images.entries()) {
+    const image = await preprocessLocalReference(rawImage, job.category || '');
+    imageNames.push(await uploadToComfy(base, signal, image, `opc-${job.id}-${index + 1}.webp`, 'image/webp'));
+  }
+
+  const workflow = buildComfyWorkflow({ prompt: job.prompt, size: job.size, imageNames, category: job.category || '' });
+  onStatus?.('generating');
+  const entry = await runComfyPrompt(base, signal, workflow, 15 * 60 * 1000, '生成');
+  const output = entry.outputs?.['9']?.images?.[0];
+  if (!output) throw new LocalProviderError(502, '本地 ComfyUI 生成完成但无输出图。');
+  const original = await fetchComfyImage(base, signal, output);
+
+  // 超分段：失败回退原图并记日志，不静默、不整单失败（原图已生成成功）。
+  try {
+    const startedAt = Date.now();
+    const name = await uploadToComfy(base, signal, original, `opc-${job.id}-orig.png`, 'image/png');
+    const upEntry = await runComfyPrompt(base, signal, buildUpscaleWorkflow(name), 5 * 60 * 1000, '超分');
+    const upOutput = upEntry.outputs?.['5']?.images?.[0];
+    if (!upOutput) throw new LocalProviderError(502, '超分完成但无输出图');
+    const upscaled = await fetchComfyImage(base, signal, upOutput);
+    console.log(`[local] job ${job.id} 超分完成 ${Math.round((Date.now() - startedAt) / 100) / 10}s，交付超分图`);
+    return toDataUrl(upscaled);
+  } catch (error) {
+    if (signal.aborted) throw error;
+    console.warn(`[local] job ${job.id} 超分失败，回退交付原图：${error?.detail || error?.message || error}`);
+    return toDataUrl(original);
   }
 }
