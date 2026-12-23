@@ -103,6 +103,7 @@ const CATEGORY_LABELS: Record<string, { zh: string; en: string }> = {
   'costume-fusion': { zh: '服装融合', en: 'Costume fusion' },
   'pose-tweak': { zh: '姿势微调', en: 'Pose fine-tune' },
   'character-sheet': { zh: '角色标准图', en: 'Character sheet' },
+  'character-sheet-nsfw': { zh: 'NSFW 标准图', en: 'NSFW character sheet' },
   mcp: { zh: 'MCP 生图', en: 'MCP generation' },
   other: { zh: '生图任务', en: 'Image task' },
 };

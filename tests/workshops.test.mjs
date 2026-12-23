@@ -206,3 +206,22 @@ test('character sheet face crop: dual reference lock, crop rect clamp, free quot
   assert.match(workshopsCopy.zh.charQuota, /面部裁切在本地完成不计额度/);
   assert.match(workshopsCopy.en.charQuota, /Face cropping is local and free/);
 });
+
+test('local fictional model sheet: exact four-direction text-only prompt and UI guards', () => {
+  const prompt = workshops.localFictionalModelSheetPrompt('  fictional adult, curvy hourglass figure, long black hair  ');
+  assert.match(prompt, /^Create a professional character model reference sheet of a fictional adult woman in her late 20s, based only on this text description: fictional adult, curvy hourglass figure, long black hair\./);
+  assert.match(prompt, /four equal vertical panels/);
+  assert.match(prompt, /front view, left side view, back view, right side view/);
+  assert.match(prompt, /arms opened slightly away from the body, palms facing forward/);
+  assert.match(prompt, /fully nude with no clothing, no underwear, no accessories, no jewelry/);
+  assert.match(prompt, /do not slim, beautify or normalize the body/);
+  assert.equal(workshops.LOCAL_FICTIONAL_MODEL_CATEGORY, 'character-sheet-nsfw');
+  assert.equal(workshops.NSFW_CHARACTER_TAG, 'NSFW');
+  assert.match(workshopsCopy.zh.charLocalModel, /NSFW/);
+  assert.match(workshopsCopy.zh.charLocalModelHint, /不接受照片、素材图或角色库图片/);
+  assert.match(workshopsCopy.zh.charLocalModelNeedLocal, /不会自动切换/);
+  const ui = readFileSync(new URL('../src/workshops-ui.tsx', import.meta.url), 'utf8');
+  assert.match(ui, /imageServiceForConfig\(config\) !== 'local'/);
+  assert.match(ui, /localFictionalModel \? emptySource : source/);
+  assert.match(ui, /\[STANDARD_CHARACTER_TAG, NSFW_CHARACTER_TAG, LOCAL_FICTIONAL_MODEL_TAG\]/);
+});

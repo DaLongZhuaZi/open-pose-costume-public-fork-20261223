@@ -133,6 +133,16 @@ export function characterSheetFromTextPrompt(
   return `${dim}\n根据以下文字描述创作一位人物，并生成一张标准角色参考图（character reference sheet）：同一位人物在同一张图内以四个视角并排展示——正面全身、侧面全身、背面全身、面部特写。${sheetCommon(effective)}身材比例严格按人物描述呈现：描述写丰满就丰满、写纤细就纤细，禁止自行纤细化或美化归一；描述未提及身材时采用匀称自然的比例，不要默认纤细模特身材；画风严格按画风强制要求，描述中的画风词与之冲突时以强制要求为准。若人物描述明确指定了服装，则按指定服装替换上述标准图服装样式，否则保持所选样式。\n人物描述：${description.trim()}。\n${dim}`;
 }
 
+// 本地专属虚拟角色四方向标准模特图：只接受纯文字虚构成年角色描述，
+// 不接受照片/素材图/角色库图片，且只能走 route=local。提示词为主会话定稿版。
+export const LOCAL_FICTIONAL_MODEL_CATEGORY = 'character-sheet-nsfw';
+export const NSFW_CHARACTER_TAG = 'NSFW';
+export const LOCAL_FICTIONAL_MODEL_TAG = '本地虚拟角色';
+
+export function localFictionalModelSheetPrompt(profile: string): string {
+  return `Create a professional character model reference sheet of a fictional adult woman in her late 20s, based only on this text description: ${profile.trim()}. One single image divided into four equal vertical panels showing the exact same fictional character from four directions: front view, left side view, back view, right side view. In every full-body panel she stands in a neutral standard model pose, arms opened slightly away from the body, palms facing forward, legs straight and slightly apart, head level, looking straight ahead in front view. She is fully nude with no clothing, no underwear, no accessories, no jewelry, plain neutral studio background, even soft studio lighting, full body visible head to toe in each panel with comfortable margins. Keep face, hairstyle, hair color, body proportions, bust-waist-hip measurements and skin tone identical across all four panels and faithful to the description; do not slim, beautify or normalize the body. Photorealistic, clean skin texture, no text, no watermark, no extra people, no collage borders beyond the four panels.`;
+}
+
 export const STANDARD_CHARACTER_TAG = '标准角色图';
 
 // 人物素材是否标准角色图：标题/关键词/标签含标记即判定（我的素材 keywords 含 tags）。

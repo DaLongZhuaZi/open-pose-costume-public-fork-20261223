@@ -13,6 +13,8 @@ test('旧记录按提示词特征分类', () => {
   assert.equal(classifyLegacyJob('把所附 3 张参考图中的服装单品组合成一套完整穿搭套装'), 'costume-fusion');
   assert.equal(classifyLegacyJob('Redraw the attached pose reference with this adjustment: raise hand'), 'pose-tweak');
   assert.equal(classifyLegacyJob('把所附人物图解析成一张标准角色参考图'), 'character-sheet');
+  assert.equal(classifyLegacyJob('Create a professional character model reference sheet of a fictional adult woman'), 'character-sheet-nsfw');
+  assert.equal(normalizeCategory('character-sheet-nsfw', 'p'), 'character-sheet-nsfw');
   assert.equal(classifyLegacyJob('普通生图提示词'), 'studio');
   assert.equal(classifyLegacyJob('任意', 'analyze'), 'analyze');
   assert.equal(normalizeCategory('analyze', 'Extract the complete outfit'), 'analyze');

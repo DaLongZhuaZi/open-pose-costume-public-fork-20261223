@@ -20,6 +20,7 @@ import {
   formatGenerationError,
   generateReferenceImage,
   getAuthToken,
+  imageServiceForConfig,
   ImageGenerationError,
   normalizeImageConfig,
   validateReferenceFile,
@@ -31,6 +32,10 @@ import { generationCopy } from './generation-copy';
 import {
   characterSheetFromTextPrompt,
   characterSheetPrompt,
+  LOCAL_FICTIONAL_MODEL_CATEGORY,
+  LOCAL_FICTIONAL_MODEL_TAG,
+  localFictionalModelSheetPrompt,
+  NSFW_CHARACTER_TAG,
   DEFAULT_FACE_CROP,
   DEFAULT_SHEET_OUTFIT,
   faceCropRect,
@@ -120,6 +125,15 @@ export const workshopsCopy = {
     charOutfitBodysuit: '灰塑形服',
     charOutfitTshirt: 'T恤+牛仔裤',
     charOutfitOriginal: '保留原服装',
+    charLocalModel: '本地虚拟角色四方向标准模特图（NSFW）',
+    charLocalModelHint: '仅纯文字虚构成年角色，不接受照片、素材图或角色库图片；仅本地 RTX3060 生成，不计每日额度。开启后会清空当前图片输入。入库自动打 NSFW 标签。',
+    charLocalModelDesc: '虚拟角色文字描述（必填）',
+    charLocalModelPlaceholder: '只写虚构成年角色的面部、发型、发色、肤色与身材比例；不要写真实人物身份，也不要指定服装。',
+    charLocalModelRun: '本地生成四方向标准模特图',
+    charLocalModelQuota: '本地生成不计每日额度；四方向为正面 / 左侧面 / 背面 / 右侧面，双手张开标准站姿。',
+    charLocalModelNeedLocal: '此模式只能走本地 RTX3060 通道，请先在生图设置中手动切换到「本地 RTX3060 生成」；不会自动切换。',
+    charLocalModelNeedText: '请先填写纯文字虚拟角色描述。',
+    charLocalModelResult: '虚拟角色 NSFW 标准图',
     charResult: '标准角色图',
     charDefaultTitle: '标准角色',
     needCharInput: '先上传/选择人物图，或填写文字描述。',
@@ -201,6 +215,15 @@ export const workshopsCopy = {
     charOutfitBodysuit: 'Gray bodysuit',
     charOutfitTshirt: 'T-shirt + jeans',
     charOutfitOriginal: 'Keep original outfit',
+    charLocalModel: 'Local fictional four-direction model sheet (NSFW)',
+    charLocalModelHint: 'Text-only fictional adult character. Photos, assets and character-library images are not accepted. Local RTX 3060 only, no daily credit. Turning this on clears the current image input. Saved assets get an NSFW tag automatically.',
+    charLocalModelDesc: 'Fictional character text description (required)',
+    charLocalModelPlaceholder: 'Describe only a fictional adult character: face, hairstyle, hair color, skin tone and body proportions. Do not name a real person or specify clothing.',
+    charLocalModelRun: 'Generate four-direction model sheet locally',
+    charLocalModelQuota: 'Local generation uses no daily credit. Four directions: front / left side / back / right side, arms opened in a standard model pose.',
+    charLocalModelNeedLocal: 'This mode is local RTX 3060 only. Switch to “Local RTX 3060” in generation settings first; it will not switch automatically.',
+    charLocalModelNeedText: 'Enter a text-only fictional character description first.',
+    charLocalModelResult: 'Fictional NSFW character sheet',
     charResult: 'Standard character sheet',
     charDefaultTitle: 'Standard character',
     needCharInput: 'Upload/pick a character image, or enter a text description.',
@@ -353,6 +376,7 @@ function UploadBox({
   icon,
   inputRef,
   onFile,
+  disabled = false,
 }: {
   preview: string;
   name: string;
@@ -362,10 +386,11 @@ function UploadBox({
   icon: React.ReactNode;
   inputRef: React.RefObject<HTMLInputElement | null>;
   onFile: (file: File | undefined) => void;
+  disabled?: boolean;
 }) {
   return (
     <>
-      <button type="button" className="analyze-upload" onClick={() => inputRef.current?.click()} aria-label={label}>
+      <button type="button" className="analyze-upload" disabled={disabled} style={disabled ? { opacity: 0.45, cursor: 'not-allowed' } : undefined} onClick={() => inputRef.current?.click()} aria-label={label}>
         {preview ? (
           <>
             <img src={preview} alt={name || label} />
@@ -696,6 +721,8 @@ export function CharacterWorkshopPage(props: PageProps) {
   const [sourceError, setSourceError] = useState('');
   const [description, setDescription] = useState('');
   const [outfit, setOutfit] = useState<SheetOutfitStyle>(DEFAULT_SHEET_OUTFIT);
+  const [localFictionalModel, setLocalFictionalModel] = useState(false);
+  const [resultLocalFictionalModel, setResultLocalFictionalModel] = useState(false);
   const [dimension, setDimension] = useState<DimensionMode>(() => loadDimensionMode());
   const [profile, setProfile] = useState('');
   const [faceCropEnabled, setFaceCropEnabled] = useState(true);
@@ -717,8 +744,21 @@ export function CharacterWorkshopPage(props: PageProps) {
 
   const hasImage = !!(source.file || source.ref);
 
+  function toggleLocalFictionalModel(enabled: boolean) {
+    setLocalFictionalModel(enabled);
+    setError('');
+    setNotice('');
+    if (enabled) {
+      // 硬约束：该模式不接受任何图片输入，开启即清空上传/素材选择与图片档案。
+      setSource(emptySource);
+      setProfile('');
+      setSourceNatural(null);
+      setSourceError('');
+    }
+  }
+
   async function chooseFile(file: File | undefined) {
-    if (!file) return;
+    if (!file || localFictionalModel) return;
     try {
       await validateReferenceFile(file, 'character');
     } catch {
@@ -734,6 +774,7 @@ export function CharacterWorkshopPage(props: PageProps) {
   }
 
   async function pickRef(item: Reference) {
+    if (localFictionalModel) return;
     const variant = frontVariant(item);
     if (isMineAsset(item)) {
       try {
@@ -777,10 +818,20 @@ export function CharacterWorkshopPage(props: PageProps) {
   }
 
   async function run() {
-    if (!hasImage && !description.trim()) { props.notify(t.needCharInput); return; }
+    if (localFictionalModel && !description.trim()) {
+      setError(t.charLocalModelNeedText);
+      props.notify(t.charLocalModelNeedText);
+      return;
+    }
+    if (!localFictionalModel && !hasImage && !description.trim()) { props.notify(t.needCharInput); return; }
     if (!requireLogin() || !configReady() || busy || analyzing) return;
+    if (localFictionalModel && imageServiceForConfig(config) !== 'local') {
+      setError(t.charLocalModelNeedLocal);
+      props.notify(t.charLocalModelNeedLocal);
+      return;
+    }
     // 有图先分析锁定面部/身材，展示档案供编辑，确认后再生成，避免归一化纤细。
-    if (hasImage && !profile.trim()) { await analyzeProfile(); return; }
+    if (!localFictionalModel && hasImage && !profile.trim()) { await analyzeProfile(); return; }
     controller.current?.abort();
     const ctrl = new AbortController();
     controller.current = ctrl;
@@ -788,24 +839,31 @@ export function CharacterWorkshopPage(props: PageProps) {
     setPhase(t.running);
     setError('');
     try {
-      const useFaceCrop = hasImage && faceCropEnabled;
-      const prompt = hasImage
-        ? characterSheetPrompt(description, profile, outfit, { faceCrop: useFaceCrop, dimension })
-        : characterSheetFromTextPrompt(description, outfit, dimension);
+      const useFaceCrop = !localFictionalModel && hasImage && faceCropEnabled;
+      const prompt = localFictionalModel
+        ? localFictionalModelSheetPrompt(description)
+        : hasImage
+          ? characterSheetPrompt(description, profile, outfit, { faceCrop: useFaceCrop, dimension })
+          : characterSheetFromTextPrompt(description, outfit, dimension);
       const extraFiles: File[] = [];
       if (useFaceCrop) {
         const sourceFile = source.file
           || await resultToFile(frontVariant(source.ref!).original || frontVariant(source.ref!).image, source.ref!.id, 'character');
         extraFiles.push(await cropFaceFile(sourceFile, faceCrop));
       }
-      const file = await runWorkshopGeneration(config, source, 'character', prompt, '1536x1024', ctrl.signal,
+      const file = await runWorkshopGeneration(
+        config,
+        localFictionalModel ? emptySource : source,
+        'character', prompt, '1536x1024', ctrl.signal,
         (p) => setPhase(p === 'queued' ? t.queued : p === 'retrying' ? t.retrying : t.running), extraFiles,
-        'character-sheet');
+        localFictionalModel ? LOCAL_FICTIONAL_MODEL_CATEGORY : 'character-sheet');
       if (ctrl.signal.aborted) return;
       setResultFile(file);
       setResultPreview(URL.createObjectURL(file));
+      setResultLocalFictionalModel(localFictionalModel);
       setSavedId('');
-      if (source.name) setResultTitle(`${source.name} ${STANDARD_CHARACTER_TAG}`);
+      if (localFictionalModel) setResultTitle(t.charLocalModelResult);
+      else if (source.name) setResultTitle(`${source.name} ${STANDARD_CHARACTER_TAG}`);
     } catch (e) {
       if (!ctrl.signal.aborted) setError(errorText(e));
     } finally {
@@ -820,9 +878,16 @@ export function CharacterWorkshopPage(props: PageProps) {
       const asset = await saveAssetToLibrary({
         file: resultFile,
         kind: 'character',
-        title: resultTitle.trim() || t.charDefaultTitle,
-        keywords: [STANDARD_CHARACTER_TAG, 'character reference sheet', source.name, description.trim(), profile.trim().slice(0, 300)].filter(Boolean).join(' '),
-        tags: [STANDARD_CHARACTER_TAG],
+        title: resultTitle.trim() || (resultLocalFictionalModel ? t.charLocalModelResult : t.charDefaultTitle),
+        keywords: [
+          STANDARD_CHARACTER_TAG, 'character reference sheet',
+          ...(resultLocalFictionalModel ? [NSFW_CHARACTER_TAG, LOCAL_FICTIONAL_MODEL_TAG] : [source.name]),
+          description.trim(),
+          ...(resultLocalFictionalModel ? [] : [profile.trim().slice(0, 300)]),
+        ].filter(Boolean).join(' '),
+        tags: resultLocalFictionalModel
+          ? [STANDARD_CHARACTER_TAG, NSFW_CHARACTER_TAG, LOCAL_FICTIONAL_MODEL_TAG]
+          : [STANDARD_CHARACTER_TAG],
       });
       setSavedId(asset.id);
       props.onSaved();
@@ -854,19 +919,32 @@ export function CharacterWorkshopPage(props: PageProps) {
             icon={<UserRound size={36} strokeWidth={1.3} />}
             inputRef={inputRef}
             onFile={(f) => void chooseFile(f)}
+            disabled={localFictionalModel}
           />
           <div className="analyze-actions">
             {source.name && <p className="workshop-source-name">{source.name}</p>}
+            <div className="workshop-face-crop">
+              <label className="workshop-face-crop-toggle">
+                <input
+                  type="checkbox"
+                  checked={localFictionalModel}
+                  disabled={busy || analyzing}
+                  onChange={(e) => toggleLocalFictionalModel(e.target.checked)}
+                />
+                <span>{t.charLocalModel}</span>
+              </label>
+              <p className="analyze-quota">{t.charLocalModelHint}</p>
+            </div>
             <label className="workshop-text-field">
-              <span>{t.charDesc}</span>
+              <span>{localFictionalModel ? t.charLocalModelDesc : t.charDesc}</span>
               <textarea
                 value={description}
-                placeholder={t.charDescPlaceholder}
+                placeholder={localFictionalModel ? t.charLocalModelPlaceholder : t.charDescPlaceholder}
                 rows={4}
                 onChange={(e) => setDescription(e.target.value)}
               />
             </label>
-            {hasImage && (
+            {!localFictionalModel && hasImage && (
               <>
                 <label className="workshop-text-field">
                   <span>{t.charProfile}</span>
@@ -932,6 +1010,7 @@ export function CharacterWorkshopPage(props: PageProps) {
                 </div>
               </>
             )}
+            {!localFictionalModel && (<>
             <div>
               <p className="analyze-quota">{t.charDimension}</p>
               <div className="workshop-scope-chips" role="group" aria-label={t.charDimension}>
@@ -973,11 +1052,12 @@ export function CharacterWorkshopPage(props: PageProps) {
               </div>
               <p className="analyze-quota">{t.charOutfitHint}</p>
             </div>
-            <button type="button" className="primary-button" disabled={busy || analyzing || (!hasImage && !description.trim())} onClick={() => void run()}>
+            </>)}
+            <button type="button" className="primary-button" disabled={busy || analyzing || (!localFictionalModel && !hasImage && !description.trim()) || (localFictionalModel && !description.trim())} onClick={() => void run()}>
               {busy ? <LoaderCircle size={16} className="spinner" /> : <ScanFace size={16} />}
-              {busy ? phase || t.running : hasImage ? t.charRunWithImage : t.charRunTextOnly}
+              {busy ? phase || t.running : localFictionalModel ? t.charLocalModelRun : hasImage ? t.charRunWithImage : t.charRunTextOnly}
             </button>
-            <p className="analyze-quota">{t.charQuota}</p>
+            <p className="analyze-quota">{localFictionalModel ? t.charLocalModelQuota : t.charQuota}</p>
             {notice && <p className="analyze-quota" role="status">{notice}</p>}
             {sourceError && <p className="studio-inline-error" role="alert">{sourceError}</p>}
             {error && <p className="studio-inline-error analyze-error" role="alert">{error}</p>}
@@ -986,18 +1066,23 @@ export function CharacterWorkshopPage(props: PageProps) {
       </div>
 
       <h3 className="workshop-subtitle">{t.charPick}</h3>
-      <LibraryPicker
-        lang={lang}
-        items={items}
-        kind="character"
-        placeholder={t.charSearch}
-        pickedId={source.ref?.id}
-        onPick={(item) => void pickRef(item)}
-      />
+      <div
+        aria-disabled={localFictionalModel}
+        style={localFictionalModel ? { opacity: 0.45, pointerEvents: 'none' } : undefined}
+      >
+        <LibraryPicker
+          lang={lang}
+          items={items}
+          kind="character"
+          placeholder={t.charSearch}
+          pickedId={source.ref?.id}
+          onPick={(item) => void pickRef(item)}
+        />
+      </div>
 
       {resultFile && resultPreview && (
         <>
-          <h3 className="workshop-subtitle">{t.charResult}</h3>
+          <h3 className="workshop-subtitle">{resultLocalFictionalModel ? t.charLocalModelResult : t.charResult}</h3>
           <ResultCard
             t={t}
             preview={resultPreview}

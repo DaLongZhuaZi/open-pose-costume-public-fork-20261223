@@ -35,7 +35,14 @@ export const LOCAL_NEGATIVE =
   '多人，拼贴，文字，水印，低质量，变形，模糊，脏皮肤，肤色不均，斑驳，噪点，颗粒感，塑料皮肤，蜡像感，油腻反光，' +
   'dirty skin, blotchy skin, uneven skin tone, noisy, grainy, plastic skin, waxy skin, blurry, ' +
   'headless, no head, missing head, missing limbs, missing arms, missing hands, dress form, tailor mannequin';
-const PERSON_CATEGORIES = new Set(['studio', 'character-sheet', 'mcp', 'other', '']);
+// 四方向标准模特图本身就是四面板同人物，负面词不能再禁「多人/拼贴」，
+// 改为禁服装、遮挡与额外人物；只用于 character-sheet-nsfw 类别。
+export const LOCAL_NSFW_MODEL_NEGATIVE =
+  'clothing, underwear, accessories, jewelry, censored, mosaic, extra people, different people, inconsistent face, inconsistent body proportions, ' +
+  '文字，水印，低质量，变形，模糊，脏皮肤，肤色不均，斑驳，噪点，颗粒感，塑料皮肤，蜡像感，油腻反光，' +
+  'dirty skin, blotchy skin, uneven skin tone, noisy, grainy, plastic skin, waxy skin, blurry, ' +
+  'headless, no head, missing head, missing limbs, missing arms, missing hands';
+const PERSON_CATEGORIES = new Set(['studio', 'character-sheet', 'character-sheet-nsfw', 'mcp', 'other', '']);
 export function localPromptFor(prompt, category = '') {
   const anime = /二次元|2D Japanese anime/.test(prompt);
   if (anime) return `${prompt}\n${LOCAL_CLEAN_SEGMENT}`;
@@ -47,7 +54,7 @@ export function localPromptFor(prompt, category = '') {
 // （CFG1负面词不生效、指令遵循弱，复杂透视易丢头丢肢体，2026-12-23无头实发）。
 // 一图解析的服饰/姿势提取 category=analyze，同样保真档。角色标准图同理。
 export const LOCAL_FIDELITY_CATEGORIES = new Set([
-  'character-sheet', 'pose-extract', 'costume-extract', 'costume-decompose', 'analyze',
+  'character-sheet', 'character-sheet-nsfw', 'pose-extract', 'costume-extract', 'costume-decompose', 'analyze',
 ]);
 export function localModelFor(category = '') {
   return LOCAL_FIDELITY_CATEGORIES.has(category || '') ? LOCAL_FIDELITY_MODEL : LOCAL_MODEL;
@@ -111,7 +118,7 @@ export function buildComfyWorkflow({ prompt, size, imageNames = [], seed = rando
         clip: ['3', 0],
         vae: ['4', 0],
         prompt: localPromptFor(prompt, category),
-        negative_prompt: LOCAL_NEGATIVE,
+        negative_prompt: category === 'character-sheet-nsfw' ? LOCAL_NSFW_MODEL_NEGATIVE : LOCAL_NEGATIVE,
         resolution: 768,
       },
     },

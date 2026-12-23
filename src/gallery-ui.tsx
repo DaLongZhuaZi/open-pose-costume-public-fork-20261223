@@ -21,6 +21,7 @@ export const GALLERY_CATEGORIES = [
   'costume-fusion',
   'pose-tweak',
   'character-sheet',
+  'character-sheet-nsfw',
   'mcp',
   'other',
 ] as const;
@@ -48,6 +49,7 @@ export const galleryCopy = {
       'costume-fusion': '服装融合',
       'pose-tweak': '姿势微调',
       'character-sheet': '角色标准图',
+      'character-sheet-nsfw': 'NSFW 标准图',
       mcp: 'MCP',
       other: '其他',
     } as Record<string, string>,
@@ -74,6 +76,7 @@ export const galleryCopy = {
       'costume-fusion': 'Costume fusion',
       'pose-tweak': 'Pose tweak',
       'character-sheet': 'Character sheet',
+      'character-sheet-nsfw': 'NSFW character sheet',
       mcp: 'MCP',
       other: 'Other',
     } as Record<string, string>,

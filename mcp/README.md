@@ -26,7 +26,7 @@
 | `fuse_costumes` | 服装工坊融合：2-8 件，`mode=set` 套装陈列 / `mode=partial` 部分融合（每项 `part` 取用部分）；`save_to_asset` 入服饰库 | 1 次 |
 | `extract_pose`（`target`）/ `tweak_pose` | 姿势工坊：指定人物/部位解析提取 / 按指令微调姿势；`save_to_asset` 入姿势库 | 1 次 |
 | `analyze_character_profile` | 角色工坊：面部与身材特征档案分析 | 1 次，失败回补 |
-| `generate_character_sheet` | 角色工坊标准角色图：四视角；`outfit` 服装样式、`dimension` 画风、`face_crop` 面部特写双参考、`profile` 档案锁定；无图纯文字生成；`save_to_asset` 入人物库 | 1 次 |
+| `generate_character_sheet` | 角色工坊标准角色图：四视角；`outfit` 服装样式、`dimension` 画风、`face_crop` 面部特写双参考、`profile` 档案锁定；无图纯文字生成；`save_to_asset` 入人物库。`outfit=local-nude-model` 为本地专属纯文字虚拟角色四方向标准模特图：禁止 `image`/`profile`/`face_crop`，必须显式 `route=local`，入库自动打 `NSFW` 标签 | 1 次（本地不计） |
 
 工坊出图工具均支持 `route=local`（本地 RTX3060，不计额度，离线明确报错不回落云端）与 `save_to`（仅 stdio）。
 

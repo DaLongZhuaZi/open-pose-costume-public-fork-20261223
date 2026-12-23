@@ -17,7 +17,7 @@ test('深色模式：跟随系统/手动/持久化/首帧脚本', () => {
 
 test('图库页：分类筛选/懒加载/大图下载删除/未登录提示', () => {
   const ui = readFileSync(new URL('../src/gallery-ui.tsx', import.meta.url), 'utf8');
-  for (const cat of ['studio','analyze','costume-extract','pose-extract','costume-decompose','costume-fusion','pose-tweak','character-sheet','mcp'])
+  for (const cat of ['studio','analyze','costume-extract','pose-extract','costume-decompose','costume-fusion','pose-tweak','character-sheet','character-sheet-nsfw','mcp'])
     assert.match(ui, new RegExp(cat));
   assert.match(ui, /IntersectionObserver/);
   assert.match(ui, /ImageLightbox/);

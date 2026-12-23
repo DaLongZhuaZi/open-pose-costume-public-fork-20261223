@@ -11,11 +11,13 @@ export const JOB_CATEGORIES = [
   'costume-fusion',
   'pose-tweak',
   'character-sheet',
+  'character-sheet-nsfw',
   'mcp',
   'other',
 ];
 
 const LEGACY_MARKERS = [
+  ['character-sheet-nsfw', /professional character model reference sheet of a fictional adult woman/i],
   ['character-sheet', /标准角色参考图|character reference sheet/i],
   ['costume-decompose', /extract ONLY this single clothing item/i],
   ['costume-fusion', /融合成一件|组合成一套完整穿搭|fuse them into one brand-new|Combine the clothing items/i],

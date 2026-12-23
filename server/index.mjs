@@ -515,7 +515,7 @@ async function submitJob(request, response) {
   const size = textField(form, 'size', 30);
   const quality = textField(form, 'quality', 20);
   const categoryRaw = form.get('category');
-  const category = typeof categoryRaw === 'string' ? categoryRaw.trim().slice(0, 40) : '';
+  let category = typeof categoryRaw === 'string' ? categoryRaw.trim().slice(0, 40) : '';
   if (!['1024x1024', '1024x1536', '1536x1024', '2048x2048', 'auto'].includes(size))
     throw new ApiError(400, 'invalid_size');
   if (!['auto', 'low', 'medium', 'high'].includes(quality))
@@ -550,6 +550,21 @@ async function submitJob(request, response) {
       continue;
     }
     throw new ApiError(400, 'invalid_reference');
+  }
+
+  // 本地专属虚拟角色四方向标准模特图硬卡口：服务端不信任前端/MCP 自报，
+  // 类别或定稿提示词签名命中时，只允许纯文字（零参考）+ route=local。
+  const localFictionalModel =
+    category === 'character-sheet-nsfw' ||
+    /professional character model reference sheet of a fictional adult woman/i.test(prompt);
+  if (localFictionalModel) {
+    if (route !== 'local')
+      throw new ApiError(400, 'local_only', '本地虚拟角色标准图只能走本地 RTX3060 通道，请先手动切换到本地生成；未自动切换。');
+    if (references.length)
+      throw new ApiError(400, 'text_only', '本地虚拟角色标准图只接受纯文字描述，不接受照片、素材图或角色库图片。');
+    if (!/based only on this text description:/i.test(prompt))
+      throw new ApiError(400, 'text_only', '本地虚拟角色标准图必须使用纯文字虚拟角色描述生成。');
+    category = 'character-sheet-nsfw';
   }
 
   const id = randomUUID();

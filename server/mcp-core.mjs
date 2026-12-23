@@ -121,6 +121,13 @@ export function characterSheetFromTextPrompt(description, outfit = 'athletic-hig
 人物描述：${String(description || '').trim()}。\n${dim}`;
 }
 
+// 本地专属虚拟角色四方向标准模特图：只接受纯文字虚构成年角色描述，
+// 不接受照片/素材图/角色库图片，且只能 route=local。提示词与网页同源定稿版。
+export const LOCAL_FICTIONAL_MODEL_OUTFIT = 'local-nude-model';
+export function localFictionalModelSheetPrompt(profile) {
+  return `Create a professional character model reference sheet of a fictional adult woman in her late 20s, based only on this text description: ${String(profile || '').trim()}. One single image divided into four equal vertical panels showing the exact same fictional character from four directions: front view, left side view, back view, right side view. In every full-body panel she stands in a neutral standard model pose, arms opened slightly away from the body, palms facing forward, legs straight and slightly apart, head level, looking straight ahead in front view. She is fully nude with no clothing, no underwear, no accessories, no jewelry, plain neutral studio background, even soft studio lighting, full body visible head to toe in each panel with comfortable margins. Keep face, hairstyle, hair color, body proportions, bust-waist-hip measurements and skin tone identical across all four panels and faithful to the description; do not slim, beautify or normalize the body. Photorealistic, clean skin texture, no text, no watermark, no extra people, no collage borders beyond the four panels.`;
+}
+
 const refSchema = {
   description: '参考图：图库编号/代码（如 SPR-0001、mcp- 开头素材 id）字符串，或本地图片路径（仅 stdio），或图片 URL，或对象 {id}/{path}/{url}/{base64}',
   anyOf: [
@@ -373,14 +380,14 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'generate_character_sheet',
-    description: '角色工坊标准角色图：同一人物正面/侧面/背面全身+面部特写四视角。给 image 则解析/升级该人物（description 为升级要求，profile 为档案锁定，face_crop=true 默认带面部特写裁切双参考）；不给 image 则按 description 纯文字生成。outfit 服装样式默认 athletic-high 高露出运动套装。消耗 1 次每日额度（route=local 不计；档案分析另计）。save_to_asset=true 入人物素材库并打「标准角色图」标签。',
+    description: '角色工坊标准角色图：同一人物正面/侧面/背面全身+面部特写四视角。给 image 则解析/升级该人物（description 为升级要求，profile 为档案锁定，face_crop=true 默认带面部特写裁切双参考）；不给 image 则按 description 纯文字生成。outfit 服装样式默认 athletic-high 高露出运动套装。outfit=local-nude-model 为本地专属虚拟角色四方向标准模特图（正面/左侧面/背面/右侧面）：只接受 description 纯文字虚构成年角色，禁止 image/profile/face_crop，必须显式 route=local，不自动切云端；save_to_asset=true 自动打 NSFW 标签。普通模式消耗 1 次每日额度（route=local 不计；档案分析另计）。save_to_asset=true 入人物素材库并打「标准角色图」标签。',
     inputSchema: {
       type: 'object',
       properties: {
         image: refSchema,
         description: { type: 'string', description: '有图时=升级要求（如换发型/身材调整）；无图时=人物描述（必填）' },
         profile: { type: 'string', description: 'analyze_character_profile 产出的档案（可编辑），锁定面部身材比例' },
-        outfit: { type: 'string', enum: ['athletic-high', 'swimsuit-one', 'swimsuit-two', 'sport', 'bodysuit', 'tshirt-jeans', 'original'], description: '标准图服装样式，默认 athletic-high；original=保留原服装（纯文字时退化为 tshirt-jeans）' },
+        outfit: { type: 'string', enum: ['athletic-high', 'swimsuit-one', 'swimsuit-two', 'sport', 'bodysuit', 'tshirt-jeans', 'original', 'local-nude-model'], description: '标准图服装样式，默认 athletic-high；original=保留原服装（纯文字时退化为 tshirt-jeans）；local-nude-model=本地专属纯文字虚拟角色四方向标准模特图（必须 route=local、无 image）' },
         dimension: dimensionSchema, route: routeSchema,
         face_crop: { type: 'boolean', description: '有图时是否带面部特写裁切双参考，默认 true；裁切在服务端完成不计额度' },
         face_crop_center_x: { type: 'number', description: '裁切中心横向相对位置 0-1，默认 0.5' },
@@ -915,6 +922,25 @@ export function createToolCaller({
     },
 
     async generate_character_sheet(args = {}) {
+      if (args.outfit === LOCAL_FICTIONAL_MODEL_OUTFIT) {
+        if (args.image || String(args.profile || '').trim() || args.face_crop)
+          throw new ToolError('本地虚拟角色标准图只接受纯文字描述，不接受 image、profile 或 face_crop。');
+        if (args.route !== 'local')
+          throw new ToolError('本地虚拟角色标准图只能走本地 RTX3060 通道，请显式传 route=local；未自动切换。');
+        if (args.dimension && args.dimension !== 'real')
+          throw new ToolError('本地虚拟角色标准图固定为三次元写实，dimension 只能为 real 或不填。');
+        if (!String(args.description || '').trim())
+          throw new ToolError('本地虚拟角色标准图必须填写 description（纯文字虚构成年角色描述）。');
+        return runGeneration([], localFictionalModelSheetPrompt(args.description), {
+          size: '1536x1024', saveTo: args.save_to, category: 'character-sheet-nsfw', route: 'local',
+          saveAsset: assetSave(args, {
+            kind: 'character', title: '虚拟角色 NSFW 标准图',
+            keywords: ['标准角色图', 'character reference sheet', 'NSFW', '本地虚拟角色',
+              String(args.description || '').trim()].filter(Boolean).join(' '),
+            tags: ['标准角色图', 'NSFW', '本地虚拟角色'],
+          }),
+        });
+      }
       const outfit = SHEET_OUTFIT_STYLES.includes(args.outfit) ? args.outfit : 'athletic-high';
       const dimension = args.dimension === 'anime' ? 'anime' : 'real';
       const saveAsset = assetSave(args, {

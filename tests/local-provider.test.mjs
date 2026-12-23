@@ -55,7 +55,7 @@ test('MCP generate/extract tools expose route=local', () => {
   }
 });
 
-import { localPromptFor, LOCAL_NEGATIVE } from '../server/local-provider.mjs';
+import { localPromptFor, LOCAL_NEGATIVE, LOCAL_NSFW_MODEL_NEGATIVE } from '../server/local-provider.mjs';
 
 test('本地肤质增补：人物类加干净皮肤段，提取类只加干净画面，二次元不加写实皮肤', () => {
   assert.match(localPromptFor('p', 'studio'), /皮肤干净通透/);
@@ -96,6 +96,7 @@ test('本地模型按类别：默认PRISM、保真档Q4（跨模型卸载判定�
   assert.equal(localModelFor('mcp'), 'prism-q-qwen-image-2.1-turbo-compact');
   assert.equal(localModelFor('pose-extract'), 'qwen-image-2.1-Q4_K_M');
   assert.equal(localModelFor('character-sheet'), 'qwen-image-2.1-Q4_K_M');
+  assert.equal(localModelFor('character-sheet-nsfw'), 'qwen-image-2.1-Q4_K_M');
   assert.equal(localModelFor('analyze'), 'qwen-image-2.1-Q4_K_M');
 });
 
@@ -103,7 +104,7 @@ import { preprocessLocalReference, LOCAL_FIDELITY_CATEGORIES } from '../server/l
 import sharp from 'sharp';
 
 test('提取类本地Q4 20步CFG3保真档，负面含无头词；生图PRISM Turbo', () => {
-  for (const cat of ['pose-extract', 'costume-extract', 'costume-decompose', 'analyze', 'character-sheet']) {
+  for (const cat of ['pose-extract', 'costume-extract', 'costume-decompose', 'analyze', 'character-sheet', 'character-sheet-nsfw']) {
     const wf = buildComfyWorkflow({ prompt: 'p', size: '1024x1536', imageNames: ['a.webp'], seed: 7, category: cat });
     assert.equal(wf[7].class_type, 'KSampler', cat);
     assert.equal(wf[7].inputs.steps, 20, cat);
@@ -157,4 +158,14 @@ test('回归：submitJob 的 job 对象必须带 category（本地保真档/模�
   const src = readFileSync(new URL('../server/index.mjs', import.meta.url), 'utf8');
   const jobBlock = src.slice(src.indexOf('const job = {'), src.indexOf('controller: new AbortController()'));
   assert.match(jobBlock, /\bcategory,/);
+});
+
+test('本地虚拟角色四方向图：保真档且负面词不禁四面板', () => {
+  const wf = buildComfyWorkflow({ prompt: 'p', size: '1536x1024', imageNames: [], seed: 7, category: 'character-sheet-nsfw' });
+  assert.equal(wf[7].inputs.steps, 20);
+  assert.equal(wf[7].inputs.cfg, 3);
+  assert.equal(wf[5].inputs.negative_prompt, LOCAL_NSFW_MODEL_NEGATIVE);
+  assert.match(LOCAL_NSFW_MODEL_NEGATIVE, /clothing, underwear/);
+  assert.doesNotMatch(LOCAL_NSFW_MODEL_NEGATIVE, /拼贴/);
+  assert.match(localPromptFor('p', 'character-sheet-nsfw'), /皮肤干净通透/);
 });

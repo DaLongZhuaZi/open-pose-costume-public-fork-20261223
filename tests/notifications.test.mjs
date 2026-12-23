@@ -22,7 +22,7 @@ test('通知覆盖全部出图工作流：统一入口完成/失败通知，取�
   assert.match(gen, /notifyTaskFinished\(\{\s*status: 'failed'/);
   assert.match(gen, /code !== 'cancelled'/);
   const src = read('../src/notifications.ts');
-  for (const cat of ['studio', 'analyze', 'costume-extract', 'pose-extract', 'costume-decompose', 'costume-fusion', 'pose-tweak', 'character-sheet'])
+  for (const cat of ['studio', 'analyze', 'costume-extract', 'pose-extract', 'costume-decompose', 'costume-fusion', 'pose-tweak', 'character-sheet', 'character-sheet-nsfw'])
     assert.match(src, new RegExp(cat));
 });
 

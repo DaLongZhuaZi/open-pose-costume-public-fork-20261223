@@ -274,7 +274,7 @@ test('web asset REST: site login, multipart save, catalog mine, rename, delete',
 
 test('workshop MCP tools: definitions and prompt fidelity', async () => {
   const { componentExtractionPrompt, fusionPrompt, poseParsePrompt, poseTweakPrompt,
-    characterSheetPrompt, characterSheetFromTextPrompt } = await import('../server/mcp-core.mjs');
+    characterSheetPrompt, characterSheetFromTextPrompt, localFictionalModelSheetPrompt } = await import('../server/mcp-core.mjs');
   const names = TOOL_DEFINITIONS.map((t) => t.name);
   assert.equal(names.length, 23);
   for (const name of ['analyze_costume_components', 'extract_costume_component', 'fuse_costumes',
@@ -292,6 +292,14 @@ test('workshop MCP tools: definitions and prompt fidelity', async () => {
   assert.match(sheet, /禁止纤细化/);
   assert.match(sheet, /高露出度运动套装/);
   assert.match(characterSheetFromTextPrompt('黑长直少女', 'original'), /紧身牛仔长裤/);
+  const localModel = localFictionalModelSheetPrompt('fictional adult, curvy figure');
+  assert.match(localModel, /based only on this text description: fictional adult, curvy figure/);
+  assert.match(localModel, /front view, left side view, back view, right side view/);
+  assert.match(localModel, /do not slim, beautify or normalize the body/);
+  const sheetTool = TOOL_DEFINITIONS.find((t) => t.name === 'generate_character_sheet');
+  assert.ok(sheetTool.inputSchema.properties.outfit.enum.includes('local-nude-model'));
+  assert.match(sheetTool.description, /禁止 image\/profile\/face_crop/);
+  assert.match(sheetTool.description, /必须显式 route=local/);
 });
 
 test('workshop MCP tools integration: component extract + save, fuse validation, tweak, sheet face crop', async () => {
@@ -329,6 +337,18 @@ test('workshop MCP tools integration: component extract + save, fuse validation,
 
   const textSheet = await mcpCall('generate_character_sheet', { description: '黑长直少女' });
   assert.equal(JSON.parse(textOf(textSheet.payload)).status, 'succeeded');
+
+  const localModelCloud = await mcpCall('generate_character_sheet', {
+    outfit: 'local-nude-model', description: 'fictional adult woman, curvy figure',
+  });
+  assert.equal(localModelCloud.payload.result.isError, true);
+  assert.match(textOf(localModelCloud.payload), /显式传 route=local/);
+  const localModelImage = await mcpCall('generate_character_sheet', {
+    outfit: 'local-nude-model', route: 'local', image: img,
+    description: 'fictional adult woman, curvy figure',
+  });
+  assert.equal(localModelImage.payload.result.isError, true);
+  assert.match(textOf(localModelImage.payload), /只接受纯文字描述/);
 
   const crop = await fetch(`${base}/api/face-crop`, {
     method: 'POST',
