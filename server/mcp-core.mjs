@@ -47,6 +47,80 @@ export function composePrompt(refs, extra = '', dimension = 'real') {
   return `${dim}\n${head}\n${details}\n${output}${extra.trim() ? `\n${extra.trim()}` : ''}\n${dim}`;
 }
 
+// ---- 三工坊提示词（与网页 src/costume-workshop.ts / src/workshops.ts 同源，改一处须同步另一处）----
+export function componentExtractionPrompt(component = {}) {
+  const label = String(component.label || '').trim();
+  const type = String(component.type || '其他').trim();
+  const description = String(component.description || '').trim();
+  return `From the attached outfit image, extract ONLY this single clothing item: ${label} (${type})${description ? ` — ${description}` : ''}.
+Show it alone as a clean product reference on a plain white background, front-facing, fully in frame with margin, arranged as a flat lay or invisible-body display.
+Remove the person, face, hair, skin, body parts, mannequin, original background, and ALL other garments, shoes and accessories that are not this item. Do not include any human figure or any other clothing piece.
+Preserve this item's original design, silhouette, cut, fit/looseness, length, proportions, colors, fabric texture, patterns and decorative details as faithfully as possible. Do not slim, reshape, beautify or recolor it to a model template. Do not invent extra details or unseen parts beyond what is visible. No text, labels, added logos or borders.`;
+}
+
+export function fusionPrompt(items, supplement = '', mode = 'set', dimension = 'real') {
+  const extra = String(supplement || '').trim();
+  const dim = dimensionPrompt(dimension);
+  if (mode === 'partial') {
+    const lines = items.map((item, index) => {
+      const part = String(item.part || '').trim();
+      return `图${index + 1}（${item.title}）：${part ? `只取「${part}」` : '整件取用'}`;
+    }).join('\n');
+    return `${dim}\n把所附 ${items.length} 张参考图中指定的部分取出来，融合成一件/一套全新的服装，生成一张新款服装参考图。
+取用清单（与参考图顺序严格对应）：
+${lines}
+要求：每张图只取清单指定的部分，忽略该图其余的服装、人物、脸、头发、皮肤、背景与配饰，未指定的部分一律不要带入结果。把取用的部分组合成结构连贯的一件/一套新服装：上下衔接与接缝自然、比例协调、像同一件成衣，不要简单并排陈列、不要拼贴感。保留各取用部分原有的款式、颜色、材质、图案、版型松紧与细节原样，不要改色、不要把取用部分修细或美化归一、不要臆造未指定的单品。白底平铺或隐形人台展示，完整入画留边距、不裁断。不出现人物、脸、头发、皮肤或人体。${extra ? `补充要求：${extra}。` : ''}无文字、无标签、无边框。`;
+  }
+  const names = items.map((item, index) => `${index + 1}. ${item.title}`).join('\n');
+  return `${dim}\n把所附 ${items.length} 张参考图中的服装单品组合成一套完整穿搭套装，生成一张套装参考图。
+单品清单（与参考图顺序对应）：
+${names}
+要求：所有单品都要出现且只出现一次，按穿搭逻辑整齐陈列为白底平铺或隐形人台展示（上装在上、下装在下、鞋履配饰在侧），完整入画留边距、不裁断。保留每件单品的款式、颜色、材质、版型松紧、长度与细节原样，不要改色、不要增删单品、不要把多件融成一件、不要把单品修细或美化归一。不出现人物、脸、头发、皮肤或人体。${extra ? `补充要求：${extra}。` : ''}无文字、无标签、无边框。`;
+}
+
+export function poseParsePrompt(target = '') {
+  const scope = String(target || '').trim();
+  if (!scope) return POSE_EXTRACTION_PROMPT;
+  return `${POSE_EXTRACTION_PROMPT}\nThe image may contain multiple people or actions. Extract ONLY the pose of: ${scope}. Ignore every other person and action in the image completely; the result must contain exactly one figure in that specified pose.`;
+}
+
+export function poseTweakPrompt(instruction) {
+  return `Redraw the attached pose reference with this adjustment: ${String(instruction || '').trim()}.
+Keep the exact same style: one complete full-body figure as a smooth, matte light-gray mannequin with clean contour line work, centered on a plain white or very light background, comfortable margins, nothing cropped. CRITICAL: the mannequin MUST keep its complete, smooth, featureless oval head attached to the neck, and both arms and both hands must stay present and complete; never draw a headless dress-form.
+Apply ONLY the requested adjustment. Do not slim, reshape or beautify the figure, and do not change its proportions beyond what the adjustment requires. Every body part, joint angle, head direction, weight distribution and occlusion relationship not mentioned in the adjustment must stay exactly as in the reference. Keep the same viewpoint and framing unless the adjustment explicitly asks to change the camera.
+No facial features, hair, skin, clothing, shoes, accessories, props, text, labels or borders — but the smooth oval head itself must always remain. Do not add extra figures, extra limbs, inset views or other angles.`;
+}
+
+export const SHEET_OUTFIT_STYLES = ['athletic-high', 'swimsuit-one', 'swimsuit-two', 'sport', 'bodysuit', 'tshirt-jeans', 'original'];
+export const CHARACTER_SHEET_OUTFITS = {
+  "athletic-high": "全身视角穿同一套高露出度运动套装：贴身哑光纯黑短款运动上衣（sports-bra style cropped athletic top，面料紧贴上身轮廓、完整呈现肩宽与胸部饱满程度，衣长到肋骨下方、露出腰腹）+ 高腰紧身运动短裤（high-waist fitted athletic shorts，紧贴腰臀腿线条）+ 简洁运动鞋。腰腹露出使腰线与腰臀比清晰可见，清晰呈现胸腰臀曲线、胯宽、臀围与大腿小腿线条，运动面料自然跟随身体曲线、不压平不收细；纯色、无图案、无logo、无装饰。面部特写保留妆容与发型特征",
+  "swimsuit-one": "全身视角穿同一件纯黑连体竞技泳衣（modest one-piece athletic swimsuit, high-cut leg openings，贴身剪裁完整呈现肩宽、胸腰臀曲线、腰线与臀腿线条）+ 赤脚。泳衣面料紧贴身体轮廓、不压平不收细；纯色、无图案、无logo、无装饰。面部特写保留妆容与发型特征",
+  "swimsuit-two": "全身视角穿同一套两件式运动泳衣：贴身纯黑运动泳衣上衣（athletic two-piece / sports bikini top，面料紧贴上身轮廓、完整呈现肩宽与胸部饱满程度，露出腰腹）+ 高腰紧身运动泳裤（high-waist athletic swim shorts，紧贴腰臀腿线条）+ 赤脚。腰腹露出使腰线与腰臀比清晰可见，清晰呈现胸腰臀曲线、胯宽、臀围与大腿小腿线条，不压平不收细；纯色、无图案、无logo、无装饰。面部特写保留妆容与发型特征",
+  "sport": "全身视角穿同一套贴身运动套装：合身短袖运动上衣（athletic fitted top，面料贴合上身轮廓，衣长到胯部、完整覆盖腰腹不露腰）+ 高腰紧身瑜伽长裤（high-waist leggings，紧贴腰臀腿线条）+ 运动鞋。清晰呈现肩宽、胸腰臀曲线、腰线、臀腿线条与整体身材比例，运动面料自然跟随身体曲线、不压平不收细；纯色、无图案、无logo。面部特写保留妆容与发型特征",
+  "bodysuit": "全身视角穿同一套贴身哑光中性灰连体运动塑形服（form-fitting matte neutral-gray athletic bodysuit, full coverage, modest athletic wear, like a 3D character base mesh / sculpture modeling reference）：面料紧贴身体轮廓，清晰呈现肩宽、胸腰臀曲线、腰线、臀腿线条与整体身材比例，如雕塑素体般凸显体型特点；全覆盖、无图案、无装饰、无褶皱堆叠，不露皮肤细节。面部特写保留妆容与发型特征",
+  "tshirt-jeans": "全身视角穿同一套日常合身服装：贴身纯色短袖T恤（合身剪裁、不宽松不oversize、衣长到胯部）+ 高腰紧身牛仔长裤（skinny jeans，紧贴腰臀腿线条）+ 简洁平底鞋。T恤面料自然贴合上身轮廓，清晰呈现肩宽、胸部饱满程度、腰线与腰臀曲线；牛仔裤完整呈现胯宽、臀围与腿型。无图案、无logo、无装饰。面部特写保留妆容与发型特征",
+  "original": "全身视角保留参考图中的原服装：款式、颜色、版型松紧、长度与装饰细节与参考图完全一致，四个视角穿同一套；参考图未展示的背面/侧面部分按同一款式自然补全，不发明新装饰、不改色、不换款。服装按原图合身程度呈现人物真实身材曲线，不修细不收紧也不放大。面部特写保留妆容与发型特征"
+};
+const CHARACTER_IDENTITY_LOCK = "身份与身材锁定（最高优先级）：生成的人物必须是参考图中的同一个人——面部身份、五官、脸型、发型发色、妆容与参考图一致，不要换成另一张脸；身材比例与参考图完全一致：肩宽、胸部饱满程度、腰肢粗细、胯宽臀围、腰臀比、大腿小腿粗细、整体丰满或纤细程度都按参考图原样呈现。禁止纤细化、禁止美化归一、禁止把身材修成标准模特比例、禁止改变胸腰臀比例、禁止缩小胸部体积或压平曲线、禁止剪短或改变发型长度；参考图身材丰满曲线突出，标准图就必须同样丰满、曲线同样突出，服装合身呈现真实曲线，不要把曲线压平或收细。";
+const FACE_CROP_LOCK = "双参考说明：共附两张参考图，是同一个人。第1图是人物原图，用于身材比例与发型整体（画风按画风强制要求，不跟随原图）；第2图是同一人物的面部特写裁切放大图，是面部身份的最高依据——四个视角的脸（尤其正面全身与面部特写格）必须严格按第2图的这张脸生成：眼型大小与眼距、眼尾走向、卧蚕与睫毛眼线、眉形、鼻梁鼻头、唇形唇色与嘴角、脸型长宽与下巴、腮红位置浓淡、刘海形态与分缝，逐项与第2图一致，禁止换成通用漂亮脸、禁止平均化五官、禁止改变眼型与脸型。第2图中的帽子/头饰/手/背景/服装只是裁切带入的无关内容，一律忽略不要画入标准图；第2图头部若有倾斜，标准图摆正头部但五官本身不变。";
+const sheetCommon = (outfit) =>
+  `四个视角必须是同一个人：五官、脸型、发型发色、肤色、体型比例完全一致，${CHARACTER_SHEET_OUTFITS[outfit]}，站姿自然放松。纯白背景、统一柔和光线，画风严格按画风强制要求（不跟随参考图画风），各视角完整入画不裁断、间距均匀。不要文字、标签、边框、水印，不要其他人物。`;
+
+export function characterSheetPrompt(description = '', profile = '', outfit = 'athletic-high', options = {}) {
+  const extra = String(description || '').trim();
+  const archive = String(profile || '').trim();
+  const dim = dimensionPrompt(options.dimension || 'real');
+  return `${dim}\n把所附人物图解析成一张标准角色参考图（character reference sheet）：同一位人物在同一张图内以四个视角并排展示——正面全身、侧面全身、背面全身、面部特写。${sheetCommon(outfit)}
+${CHARACTER_IDENTITY_LOCK}${options.faceCrop ? `\n${FACE_CROP_LOCK}` : ''}${archive ? `\n人物特征档案（生成前对参考图的分析，四个视角都必须严格按此呈现面部、发型与身材比例，不得弱化其中写明的丰满程度与曲线）：${archive}` : ''}${extra ? `\n升级要求（在保持同一人物身份与身材比例的基础上按此调整，未提及的面部与身材特征一律保持参考图原样）：${extra}。调整要同时体现在全部四个视角上并保持一致；若升级要求明确指定了服装，则按指定服装替换上述标准图服装样式，否则保持所选样式。` : ''}\n${dim}`;
+}
+
+export function characterSheetFromTextPrompt(description, outfit = 'athletic-high', dimension = 'real') {
+  const effective = outfit === 'original' ? 'tshirt-jeans' : outfit;
+  const dim = dimensionPrompt(dimension);
+  return `${dim}\n根据以下文字描述创作一位人物，并生成一张标准角色参考图（character reference sheet）：同一位人物在同一张图内以四个视角并排展示——正面全身、侧面全身、背面全身、面部特写。${sheetCommon(effective)}身材比例严格按人物描述呈现：描述写丰满就丰满、写纤细就纤细，禁止自行纤细化或美化归一；描述未提及身材时采用匀称自然的比例，不要默认纤细模特身材；画风严格按画风强制要求，描述中的画风词与之冲突时以强制要求为准。若人物描述明确指定了服装，则按指定服装替换上述标准图服装样式，否则保持所选样式。
+人物描述：${String(description || '').trim()}。\n${dim}`;
+}
+
 const refSchema = {
   description: '参考图：图库编号/代码（如 SPR-0001、mcp- 开头素材 id）字符串，或本地图片路径（仅 stdio），或图片 URL，或对象 {id}/{path}/{url}/{base64}',
   anyOf: [
@@ -60,6 +134,9 @@ const refSchema = {
     },
   ],
 };
+
+const routeSchema = { type: 'string', enum: ['site', 'local'], description: '生成通道：site=本站 Gemini 云端（默认，计每日额度），local=本地 RTX3060 ComfyUI（不计额度、无云端拦截，需电脑开机，离线明确报错不回落云端，约数分钟）' };
+const dimensionSchema = { type: 'string', enum: ['real', 'anime'], description: '画风强制二选一：real=三次元真人写实（默认），anime=二次元动画插画。最高优先级，优先于参考图画风' };
 
 export const TOOL_DEFINITIONS = [
   {
@@ -101,10 +178,10 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'extract_pose',
-    description: '从一张人物图提取素体姿势参考（灰色人偶线稿、只留动作）。image 为本地路径（仅 stdio）、URL 或 base64 对象。消耗 1 次每日额度。',
+    description: '姿势工坊解析：从一张人物图提取素体姿势参考（灰色人偶线稿、只留动作）。target 可指定只解析图中某个人物/某部分动作（如「左边穿红裙的人」）。image 为本地路径（仅 stdio）、URL 或 base64 对象。消耗 1 次每日额度（route=local 不计）。save_to_asset=true 入姿势素材库。',
     inputSchema: {
       type: 'object', required: ['image'],
-      properties: { image: refSchema, route: { type: 'string', enum: ['site', 'local'], description: '生成通道：site=本站 Gemini 云端（默认，计每日额度），local=本地 RTX3060 ComfyUI（不计额度、无云端拦截，需电脑开机，离线明确报错不回落云端，约数分钟）' }, save_to: { type: 'string', description: '仅 stdio：保存路径' } },
+      properties: { image: refSchema, target: { type: 'string', description: '指定人物/部位，如「左边的人」「只看上半身动作」' }, save_to_asset: { type: 'boolean', description: 'true=结果入姿势素材库' }, asset_title: { type: 'string', description: '入库标题，默认「姿势参考」' }, route: { type: 'string', enum: ['site', 'local'], description: '生成通道：site=本站 Gemini 云端（默认，计每日额度），local=本地 RTX3060 ComfyUI（不计额度、无云端拦截，需电脑开机，离线明确报错不回落云端，约数分钟）' }, save_to: { type: 'string', description: '仅 stdio：保存路径' } },
     },
   },
   {
@@ -216,6 +293,103 @@ export const TOOL_DEFINITIONS = [
     inputSchema: {
       type: 'object', required: ['image'],
       properties: { image: refSchema },
+    },
+  },
+  {
+    name: 'analyze_costume_components',
+    description: '服装工坊：识别图中服装组件清单（类型/名称/描述，最多10件）。scope_categories/scope_text 指定只解析部分（如只看上衣、只解析红色连衣裙和帽子），指定范围无匹配返回空清单+notFound。消耗 1 次每日额度，失败回补。识别后用 extract_costume_component 逐件拆解提取。',
+    inputSchema: {
+      type: 'object', required: ['image'],
+      properties: {
+        image: refSchema,
+        scope_categories: { type: 'array', items: { type: 'string', enum: ['上衣', '下装', '外套', '鞋履', '配饰'] }, description: '只解析这些类别，可多选；不填=全部' },
+        scope_text: { type: 'string', description: '自由文本范围，如「只解析红色连衣裙和帽子」「只看下半身」' },
+      },
+    },
+  },
+  {
+    name: 'extract_costume_component',
+    description: '服装工坊拆解提取：从整套穿搭图只提取指定单品（白底单品图，去人去其他衣物）。label/type/description 来自 analyze_costume_components 或手动指定。每张消耗 1 次每日额度（route=local 不计）。save_to_asset=true 时结果直接入服饰素材库。',
+    inputSchema: {
+      type: 'object', required: ['image', 'label'],
+      properties: {
+        image: refSchema,
+        label: { type: 'string', description: '单品名称，如「米白色一字肩针织上衣」' },
+        type: { type: 'string', enum: ['上衣', '下装', '外套', '连衣裙', '鞋履', '包袋', '帽子', '配饰', '其他'], description: '默认 其他' },
+        description: { type: 'string', description: '单品细节描述（识别结果的 description）' },
+        route: routeSchema, save_to: { type: 'string', description: '仅 stdio：保存路径' },
+        save_to_asset: { type: 'boolean', description: 'true=结果入服饰素材库（标题默认 label）' },
+        asset_title: { type: 'string', description: '入库标题，默认 label' },
+      },
+    },
+  },
+  {
+    name: 'fuse_costumes',
+    description: '服装工坊融合：2-8 张服饰图。mode=set 套装陈列（单品各出现一次组合成套装平铺）；mode=partial 部分融合（每项 part 指定取用部分、留空整件取用，融合成新款；至少一项填 part 或 supplement 说明融合方式）。消耗 1 次每日额度（route=local 不计）。save_to_asset=true 入服饰素材库。',
+    inputSchema: {
+      type: 'object', required: ['items'],
+      properties: {
+        items: {
+          type: 'array', minItems: 2, maxItems: 8,
+          items: {
+            type: 'object', required: ['image'],
+            properties: {
+              image: refSchema,
+              part: { type: 'string', description: '部分融合时从这张图取用的部分，如「上衣」「裙摆图案」；留空整件取用' },
+              title: { type: 'string', description: '单品名（提示词清单用），默认按素材标题/序号' },
+            },
+          },
+        },
+        mode: { type: 'string', enum: ['set', 'partial'], description: '默认 set 套装陈列' },
+        supplement: { type: 'string', description: '补充要求，如风格/季节/融合方式' },
+        dimension: dimensionSchema, route: routeSchema,
+        save_to: { type: 'string', description: '仅 stdio：保存路径' },
+        save_to_asset: { type: 'boolean', description: 'true=结果入服饰素材库' },
+        asset_title: { type: 'string', description: '入库标题，默认「融合套装」/「部分融合新款」' },
+      },
+    },
+  },
+  {
+    name: 'tweak_pose',
+    description: '姿势工坊微调：基于姿势参考图按指令重绘（抬手/转头/坐站转换/拉远镜头等），保持灰模人偶风格与未指定部位不变，结果可作新参考连续微调。消耗 1 次每日额度（route=local 不计）。save_to_asset=true 入姿势素材库。',
+    inputSchema: {
+      type: 'object', required: ['image', 'instruction'],
+      properties: {
+        image: refSchema,
+        instruction: { type: 'string', description: '微调指令，如「抬起左手挥手」「头部转向右侧」' },
+        route: routeSchema, save_to: { type: 'string', description: '仅 stdio：保存路径' },
+        save_to_asset: { type: 'boolean', description: 'true=结果入姿势素材库' },
+        asset_title: { type: 'string', description: '入库标题，默认「微调姿势」' },
+      },
+    },
+  },
+  {
+    name: 'analyze_character_profile',
+    description: '角色工坊：分析人物图产出面部与身材特征档案（可编辑后传给 generate_character_sheet 的 profile 锁定比例，防纤细化归一）。消耗 1 次每日额度，失败回补。',
+    inputSchema: {
+      type: 'object', required: ['image'],
+      properties: { image: refSchema },
+    },
+  },
+  {
+    name: 'generate_character_sheet',
+    description: '角色工坊标准角色图：同一人物正面/侧面/背面全身+面部特写四视角。给 image 则解析/升级该人物（description 为升级要求，profile 为档案锁定，face_crop=true 默认带面部特写裁切双参考）；不给 image 则按 description 纯文字生成。outfit 服装样式默认 athletic-high 高露出运动套装。消耗 1 次每日额度（route=local 不计；档案分析另计）。save_to_asset=true 入人物素材库并打「标准角色图」标签。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        image: refSchema,
+        description: { type: 'string', description: '有图时=升级要求（如换发型/身材调整）；无图时=人物描述（必填）' },
+        profile: { type: 'string', description: 'analyze_character_profile 产出的档案（可编辑），锁定面部身材比例' },
+        outfit: { type: 'string', enum: ['athletic-high', 'swimsuit-one', 'swimsuit-two', 'sport', 'bodysuit', 'tshirt-jeans', 'original'], description: '标准图服装样式，默认 athletic-high；original=保留原服装（纯文字时退化为 tshirt-jeans）' },
+        dimension: dimensionSchema, route: routeSchema,
+        face_crop: { type: 'boolean', description: '有图时是否带面部特写裁切双参考，默认 true；裁切在服务端完成不计额度' },
+        face_crop_center_x: { type: 'number', description: '裁切中心横向相对位置 0-1，默认 0.5' },
+        face_crop_center_y: { type: 'number', description: '裁切中心纵向相对位置 0-1，默认 0.28' },
+        face_crop_size: { type: 'number', description: '裁切边长相对图片宽度，默认 0.5' },
+        save_to: { type: 'string', description: '仅 stdio：保存路径' },
+        save_to_asset: { type: 'boolean', description: 'true=结果入人物素材库（标准角色图标签）' },
+        asset_title: { type: 'string', description: '入库标题，默认「标准角色图」' },
+      },
     },
   },
 ];
@@ -421,7 +595,20 @@ export function createToolCaller({
     return {};
   }
 
-  async function jobResultContent(job, saveTo) {
+  async function saveResultToAsset(job, image, saveAsset) {
+    const payload = await apiJson('/api/assets', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        kind: saveAsset.kind, title: saveAsset.title,
+        keywords: saveAsset.keywords, category: saveAsset.category, tags: saveAsset.tags,
+        image_base64: image.bytes.toString('base64'),
+      }),
+    });
+    catalogCache = null;
+    return payload.asset || payload;
+  }
+
+  async function jobResultContent(job, saveTo, saveAsset) {
     const summary = {
       jobId: job.jobId, historyId: job.jobId, status: job.status,
       ...(job.error
@@ -448,6 +635,10 @@ export function createToolCaller({
           writeFileSync(saveTo, image.bytes);
           summary.savedTo = saveTo;
         }
+        if (saveAsset) {
+          try { summary.savedAsset = await saveResultToAsset(job, image, saveAsset); }
+          catch (error) { summary.saveAssetError = error instanceof Error ? error.message : String(error); }
+        }
         content.push({ type: 'image', data: image.bytes.toString('base64'), mimeType: image.mime });
       }
     }
@@ -455,12 +646,18 @@ export function createToolCaller({
     return { content, isError: job.status === 'failed' };
   }
 
-  async function runGeneration(refs, prompt, { size, wait = true, saveTo, category, route } = {}) {
+  async function runGeneration(refs, prompt, { size, wait = true, saveTo, category, route, saveAsset } = {}) {
     const submitted = await submitJob(refs, prompt, size, category, route);
     if (!wait)
       return { content: [{ type: 'text', text: JSON.stringify({ jobId: submitted.jobId, status: 'queued', remaining: submitted.remaining }, null, 2) }] };
     const job = await pollJob(submitted.jobId, route === 'local' ? 900_000 : 280_000);
-    return jobResultContent({ ...job, jobId: submitted.jobId }, saveTo);
+    return jobResultContent({ ...job, jobId: submitted.jobId }, saveTo, saveAsset);
+  }
+
+  // 工坊结果入库参数：save_to_asset=true 时按默认标题/关键词/标签入对应素材库。
+  function assetSave(args, defaults) {
+    if (!args.save_to_asset) return undefined;
+    return { ...defaults, title: String(args.asset_title || defaults.title).trim() || defaults.title };
   }
 
   async function imageInputToBase64(input, kind = 'costume') {
@@ -505,7 +702,14 @@ export function createToolCaller({
     async extract_pose(args = {}) {
       const ref = await resolveReference('pose', args.image);
       if (!ref) throw new ToolError('缺少 image。');
-      return runGeneration([ref], POSE_EXTRACTION_PROMPT, { size: '1024x1536', saveTo: args.save_to, category: 'pose-extract', route: args.route });
+      return runGeneration([ref], poseParsePrompt(args.target || ''), {
+        size: '1024x1536', saveTo: args.save_to, category: 'pose-extract', route: args.route,
+        saveAsset: assetSave(args, {
+          kind: 'pose', title: '姿势参考',
+          keywords: ['姿势工坊', String(args.target || '').trim()].filter(Boolean).join(' '),
+          tags: ['姿势参考'],
+        }),
+      });
     },
 
     async get_job(args = {}) {
@@ -622,6 +826,134 @@ export function createToolCaller({
         body: JSON.stringify(image),
       });
       return { content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }] };
+    },
+    async analyze_costume_components(args = {}) {
+      if (!args.image) throw new ToolError('缺少 image。');
+      const image = await imageInputToBase64(args.image, 'costume');
+      const categories = Array.isArray(args.scope_categories)
+        ? args.scope_categories.filter((c) => ['上衣', '下装', '外套', '鞋履', '配饰'].includes(c))
+        : [];
+      const text = String(args.scope_text || '').trim().slice(0, 200);
+      const scope = categories.length || text ? { categories, text } : undefined;
+      const payload = await apiJson('/api/costume-components/analyze', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...image, ...(scope ? { scope } : {}) }),
+      });
+      return { content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }] };
+    },
+
+    async extract_costume_component(args = {}) {
+      if (!args.image) throw new ToolError('缺少 image。');
+      if (!String(args.label || '').trim()) throw new ToolError('缺少 label（单品名称）。');
+      const ref = await resolveReference('costume', args.image);
+      const component = { label: args.label, type: args.type || '其他', description: args.description || '' };
+      return runGeneration([ref], componentExtractionPrompt(component), {
+        size: '1024x1536', saveTo: args.save_to, category: 'costume-decompose', route: args.route,
+        saveAsset: assetSave(args, {
+          kind: 'costume', title: String(args.label).trim(),
+          keywords: [component.type, String(args.description || '').trim(), '服装拆解'].filter(Boolean).join(' '),
+          tags: [component.type, '拆解单品'],
+        }),
+      });
+    },
+
+    async fuse_costumes(args = {}) {
+      const items = Array.isArray(args.items) ? args.items : [];
+      if (items.length < 2 || items.length > 8) throw new ToolError('items 需 2-8 件服饰。');
+      const mode = args.mode === 'partial' ? 'partial' : 'set';
+      if (mode === 'partial'
+        && !items.some((item) => String(item?.part || '').trim())
+        && !String(args.supplement || '').trim())
+        throw new ToolError('部分融合至少一件填 part（取用部分），或用 supplement 说明融合方式。');
+      const refs = [];
+      const promptItems = [];
+      for (const [index, item] of items.entries()) {
+        if (!item?.image) throw new ToolError(`items[${index}] 缺少 image。`);
+        const ref = await resolveReference('costume', item.image);
+        refs.push(ref);
+        promptItems.push({
+          title: String(item.title || '').trim() || `单品${index + 1}`,
+          part: String(item.part || '').trim(),
+        });
+      }
+      return runGeneration(refs, fusionPrompt(promptItems, args.supplement || '', mode, args.dimension === 'anime' ? 'anime' : 'real'), {
+        size: '1024x1536', saveTo: args.save_to, category: 'costume-fusion', route: args.route,
+        saveAsset: assetSave(args, {
+          kind: 'costume', title: mode === 'partial' ? '部分融合新款' : '融合套装',
+          keywords: [
+            ...promptItems.map((item) => item.title),
+            ...promptItems.map((item) => item.part).filter(Boolean),
+            mode === 'partial' ? '新款 部分融合' : '套装 服装融合',
+          ].join(' '),
+          tags: mode === 'partial' ? ['新款', '部分融合'] : ['套装', '服装融合'],
+        }),
+      });
+    },
+
+    async tweak_pose(args = {}) {
+      if (!args.image) throw new ToolError('缺少 image。');
+      if (!String(args.instruction || '').trim()) throw new ToolError('缺少 instruction（微调指令）。');
+      const ref = await resolveReference('pose', args.image);
+      return runGeneration([ref], poseTweakPrompt(args.instruction), {
+        size: '1024x1536', saveTo: args.save_to, category: 'pose-tweak', route: args.route,
+        saveAsset: assetSave(args, {
+          kind: 'pose', title: '微调姿势',
+          keywords: ['姿势工坊', String(args.instruction).trim()].join(' '),
+          tags: ['微调姿势'],
+        }),
+      });
+    },
+
+    async analyze_character_profile(args = {}) {
+      if (!args.image) throw new ToolError('缺少 image。');
+      const image = await imageInputToBase64(args.image, 'character');
+      const payload = await apiJson('/api/character-profile/analyze', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(image),
+      });
+      return { content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }] };
+    },
+
+    async generate_character_sheet(args = {}) {
+      const outfit = SHEET_OUTFIT_STYLES.includes(args.outfit) ? args.outfit : 'athletic-high';
+      const dimension = args.dimension === 'anime' ? 'anime' : 'real';
+      const saveAsset = assetSave(args, {
+        kind: 'character', title: '标准角色图',
+        keywords: ['标准角色图', 'character reference sheet',
+          String(args.description || '').trim(), String(args.profile || '').trim().slice(0, 300)]
+          .filter(Boolean).join(' '),
+        tags: ['标准角色图'],
+      });
+      if (!args.image) {
+        if (!String(args.description || '').trim())
+          throw new ToolError('无 image 时 description（人物描述）必填。');
+        return runGeneration([], characterSheetFromTextPrompt(args.description, outfit, dimension), {
+          size: '1536x1024', saveTo: args.save_to, category: 'character-sheet', route: args.route, saveAsset,
+        });
+      }
+      const ref = await resolveReference('character', args.image);
+      const refs = [ref];
+      const useFaceCrop = args.face_crop !== false;
+      if (useFaceCrop) {
+        const image = await imageInputToBase64(args.image, 'character');
+        const crop = await apiJson('/api/face-crop', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ...image,
+            center_x: args.face_crop_center_x, center_y: args.face_crop_center_y,
+            size: args.face_crop_size,
+          }),
+        });
+        refs.push({
+          type: 'upload', bytes: Buffer.from(crop.image_base64, 'base64'),
+          mime: crop.mime || 'image/jpeg', kind: 'character', id: 'character-extra-0',
+        });
+      }
+      return runGeneration(refs, characterSheetPrompt(args.description || '', args.profile || '', outfit, {
+        faceCrop: useFaceCrop, dimension,
+      }), {
+        size: '1536x1024', saveTo: args.save_to, category: 'character-sheet', route: args.route, saveAsset,
+      });
     },
   };
 

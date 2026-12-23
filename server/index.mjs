@@ -904,6 +904,36 @@ async function analyzeCostumeComponents(request, response) {
   }
 }
 
+// 面部特写裁切（角色工坊双参考，MCP 用）：服务端裁切放大 1024，不计额度。
+async function faceCrop(request, response) {
+  requireSiteAuth(request);
+  const { fields, image } = await assetInputFromRequest(request);
+  if (!image) throw new ApiError(400, 'image_required', '缺少图片（multipart image 文件、image_url 或 image_base64）。');
+  const clamp = (value, fallback, min, max) => {
+    const num = Number(value);
+    return Number.isFinite(num) ? Math.min(max, Math.max(min, num)) : fallback;
+  };
+  const centerX = clamp(fields?.center_x, 0.5, 0, 1);
+  const centerY = clamp(fields?.center_y, 0.28, 0, 1);
+  const sizeRatio = clamp(fields?.size, 0.5, 0.05, 1);
+  try {
+    const oriented = await sharp(image.bytes, { animated: false, limitInputPixels: 40_000_000 }).rotate().toBuffer();
+    const meta = await sharp(oriented).metadata();
+    if (!meta.width || !meta.height) throw new Error('unsupported');
+    const side = Math.max(16, Math.min(meta.width, meta.height, Math.round(sizeRatio * meta.width)));
+    const left = Math.round(Math.min(Math.max(0, centerX * meta.width - side / 2), meta.width - side));
+    const top = Math.round(Math.min(Math.max(0, centerY * meta.height - side / 2), meta.height - side));
+    const bytes = await sharp(oriented)
+      .extract({ left, top, width: side, height: side })
+      .resize(1024, 1024)
+      .jpeg({ quality: 92 })
+      .toBuffer();
+    return json(response, 200, { image_base64: bytes.toString('base64'), mime: 'image/jpeg', width: 1024, height: 1024 });
+  } catch {
+    throw new ApiError(400, 'invalid_reference_image', '面部裁切失败：图片无法解析。');
+  }
+}
+
 async function descriptionsRoute(request, response, url) {
   if (request.method === 'POST' && url.pathname === '/api/descriptions/analyze')
     return analyzeDescription(request, response);
@@ -1068,6 +1098,8 @@ const server = createServer(async (request, response) => {
     if (url.pathname.startsWith('/api/descriptions')) return await descriptionsRoute(request, response, url);
     if (request.method === 'POST' && url.pathname === '/api/costume-components/analyze')
       return await analyzeCostumeComponents(request, response);
+    if (request.method === 'POST' && url.pathname === '/api/face-crop')
+      return await faceCrop(request, response);
     if (request.method === 'POST' && url.pathname === '/api/character-profile/analyze')
       return await analyzeDescription(request, response, {
         prompt: CHARACTER_PROFILE_PROMPT,

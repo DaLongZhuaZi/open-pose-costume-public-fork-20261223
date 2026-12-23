@@ -271,3 +271,72 @@ test('web asset REST: site login, multipart save, catalog mine, rename, delete',
   assert.equal(catalog.items.find((item) => item.id === asset.id), undefined);
   assert.equal((await fetch(`${base}/api/assets/${asset.id}/image`)).status, 404);
 });
+
+test('workshop MCP tools: definitions and prompt fidelity', async () => {
+  const { componentExtractionPrompt, fusionPrompt, poseParsePrompt, poseTweakPrompt,
+    characterSheetPrompt, characterSheetFromTextPrompt } = await import('../server/mcp-core.mjs');
+  const names = TOOL_DEFINITIONS.map((t) => t.name);
+  assert.equal(names.length, 23);
+  for (const name of ['analyze_costume_components', 'extract_costume_component', 'fuse_costumes',
+    'tweak_pose', 'analyze_character_profile', 'generate_character_sheet'])
+    assert.ok(names.includes(name), name);
+  assert.match(componentExtractionPrompt({ label: '红裙', type: '连衣裙' }), /ONLY this single clothing item: 红裙/);
+  const partial = fusionPrompt([{ title: 'A', part: '上衣' }, { title: 'B', part: '' }], '', 'partial', 'anime');
+  assert.match(partial, /只取「上衣」/);
+  assert.match(partial, /二次元/);
+  assert.match(poseParsePrompt('左边的人'), /Extract ONLY the pose of: 左边的人/);
+  assert.match(poseTweakPrompt('抬起左手'), /抬起左手/);
+  assert.match(poseTweakPrompt('抬起左手'), /oval head/);
+  const sheet = characterSheetPrompt('换短发', '【身材比例】丰满', 'athletic-high', { faceCrop: true });
+  assert.match(sheet, /面部特写裁切/);
+  assert.match(sheet, /禁止纤细化/);
+  assert.match(sheet, /高露出度运动套装/);
+  assert.match(characterSheetFromTextPrompt('黑长直少女', 'original'), /紧身牛仔长裤/);
+});
+
+test('workshop MCP tools integration: component extract + save, fuse validation, tweak, sheet face crop', async () => {
+  const img = { base64: pngBytes.toString('base64') };
+  const extract = await mcpCall('extract_costume_component', {
+    image: img, label: '测试上衣', type: '上衣', save_to_asset: true,
+  });
+  assert.equal(extract.status, 200);
+  const extractSummary = JSON.parse(textOf(extract.payload));
+  assert.equal(extractSummary.status, 'succeeded');
+  assert.match(extractSummary.savedAsset.id, /^mcp-/);
+  assert.equal(extractSummary.savedAsset.title.zh, '测试上衣');
+
+  const badFuse = await mcpCall('fuse_costumes', {
+    items: [{ image: img }, { image: img }], mode: 'partial',
+  });
+  assert.equal(badFuse.payload.result.isError, true);
+  assert.match(textOf(badFuse.payload), /部分融合至少一件填 part/);
+
+  const fuse = await mcpCall('fuse_costumes', {
+    items: [{ image: img, part: '上衣', title: 'A' }, { image: img, part: '裙子', title: 'B' }],
+    mode: 'partial',
+  });
+  assert.equal(JSON.parse(textOf(fuse.payload)).status, 'succeeded');
+
+  const tweak = await mcpCall('tweak_pose', { image: img, instruction: '抬起左手' });
+  assert.equal(JSON.parse(textOf(tweak.payload)).status, 'succeeded');
+
+  const sheet = await mcpCall('generate_character_sheet', {
+    image: img, profile: '【面部与发型】黑长直', save_to_asset: true, asset_title: '测试标准图',
+  });
+  const sheetSummary = JSON.parse(textOf(sheet.payload));
+  assert.equal(sheetSummary.status, 'succeeded');
+  assert.equal(sheetSummary.savedAsset.title.zh, '测试标准图');
+
+  const textSheet = await mcpCall('generate_character_sheet', { description: '黑长直少女' });
+  assert.equal(JSON.parse(textOf(textSheet.payload)).status, 'succeeded');
+
+  const crop = await fetch(`${base}/api/face-crop`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${MCP_TOKEN}` },
+    body: JSON.stringify({ image_base64: pngBytes.toString('base64') }),
+  });
+  assert.equal(crop.status, 200);
+  const cropPayload = await crop.json();
+  assert.equal(cropPayload.width, 1024);
+  assert.ok(cropPayload.image_base64.length > 100);
+});
