@@ -150,3 +150,11 @@ test('本地768+超分：独立第二任务4x-UltraSharp超分回缩净1.5倍，
     assert.deepEqual(wf[9].inputs.images, ['8', 0], cat);
   }
 });
+
+import { readFileSync } from 'node:fs';
+
+test('回归：submitJob 的 job 对象必须带 category（本地保真档/模型选择靠它）', () => {
+  const src = readFileSync(new URL('../server/index.mjs', import.meta.url), 'utf8');
+  const jobBlock = src.slice(src.indexOf('const job = {'), src.indexOf('controller: new AbortController()'));
+  assert.match(jobBlock, /\bcategory,/);
+});

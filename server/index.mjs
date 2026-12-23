@@ -568,6 +568,7 @@ async function submitJob(request, response) {
     prompt,
     size,
     quality,
+    category,
     references,
     controller: new AbortController(),
   };
