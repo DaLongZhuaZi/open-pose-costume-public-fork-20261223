@@ -142,7 +142,7 @@ export const imageServicePresets = {
   },
   local: {
     baseUrl: LOCAL_BASE_URL,
-    model: 'qwen-image-2.1-Q4_K_M',
+    model: 'prism-q-qwen-image-2.1-turbo-compact',
     size: '1024x1536',
     quality: 'auto',
   },

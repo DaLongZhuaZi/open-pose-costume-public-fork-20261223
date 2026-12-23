@@ -21,15 +21,15 @@ test('three-reference workflow wires images.image_1..3 and encoder latent', () =
   assert.deepEqual(wf[5].inputs['images.image_2'], ['21', 0]);
   assert.deepEqual(wf[5].inputs['images.image_3'], ['22', 0]);
   assert.equal(wf[20].inputs.image, 'a.webp');
-  // 回归：LoadImage 不得覆盖 Turbo 节点 12/13/14（三参考时 SamplerCustom
+  // 回归：LoadImage 不得覆盖采样节点 13/14（三参考时 SamplerCustom
   // model 曾收到 IMAGE 被 ComfyUI validation 400 拒绝，2026-12-23 实发）。
-  assert.equal(wf[12].class_type, 'ViggleTurboLora');
-  assert.equal(wf[13].class_type, 'ViggleTurboSigmas');
+  assert.equal(wf[13].class_type, 'ManualSigmas');
   assert.equal(wf[14].class_type, 'KSamplerSelect');
-  assert.deepEqual(wf[7].inputs.model, ['12', 0]);
+  assert.deepEqual(wf[7].inputs.model, ['1', 0]);
   assert.deepEqual(wf[7].inputs.latent_image, ['5', 2]);
-  assert.equal(wf[7].class_type, 'SamplerCustom'); // 默认 Turbo 6步
-  assert.equal(wf[1].inputs.unet_name, 'qwen-image-2.1-Q4_K_M.gguf');
+  assert.equal(wf[7].class_type, 'SamplerCustom'); // 默认 PRISM Turbo 8步
+  assert.equal(wf[1].class_type, 'UNETLoader');
+  assert.equal(wf[1].inputs.unet_name, 'prism_q_qwen_image_2.1_turbo_compact.safetensors');
   assert.equal(wf[3].inputs.device, 'cpu');
   assert.equal(wf[6], undefined);
 });
@@ -69,28 +69,47 @@ test('本地肤质增补：人物类加干净皮肤段，提取类只加干净�
   assert.match(LOCAL_NEGATIVE, /plastic skin/);
 });
 
-test('本地默认 Viggle Turbo 6步CFG1，角色标准图保留20步定版', () => {
+test('本地默认 PRISM Turbo 8步CFG1官方sigmas，角色标准图保留Q4 20步保真档', () => {
   const wf = buildComfyWorkflow({ prompt: 'p', size: '1024x1536', imageNames: ['a.webp'], seed: 7, category: 'studio' });
   assert.equal(wf[7].class_type, 'SamplerCustom');
   assert.equal(wf[7].inputs.cfg, 1);
-  assert.equal(wf[12].class_type, 'ViggleTurboLora');
-  assert.match(wf[12].inputs.lora_name, /viggle-turbo-v0\.3/);
-  assert.equal(wf[13].class_type, 'ViggleTurboSigmas');
+  assert.equal(wf[1].class_type, 'UNETLoader');
+  assert.equal(wf[1].inputs.unet_name, 'prism_q_qwen_image_2.1_turbo_compact.safetensors');
+  assert.equal(wf[13].class_type, 'ManualSigmas');
+  // 官方 Turbo 8 步 schedule（9 个 sigma 值含末尾 0）
+  assert.equal(wf[13].inputs.sigmas.split(',').length, 9);
+  assert.match(wf[13].inputs.sigmas, /^1\.0, 0\.978453/);
+  assert.equal(wf[2], undefined); // PRISM 不走 QwenImage21Cache
   const sheet = buildComfyWorkflow({ prompt: 'p', size: '1024x1536', imageNames: ['a.webp'], seed: 7, category: 'character-sheet' });
   assert.equal(sheet[7].class_type, 'KSampler');
   assert.equal(sheet[7].inputs.steps, 20);
+  assert.equal(sheet[1].class_type, 'UnetLoaderGGUF');
+  assert.equal(sheet[1].inputs.unet_name, 'qwen-image-2.1-Q4_K_M.gguf');
+});
+
+import { localModelFor } from '../server/local-provider.mjs';
+
+test('本地模型按类别：默认PRISM、保真档Q4（跨模型卸载判定依据）', () => {
+  assert.equal(localModelFor('studio'), 'prism-q-qwen-image-2.1-turbo-compact');
+  assert.equal(localModelFor('costume-fuse'), 'prism-q-qwen-image-2.1-turbo-compact');
+  assert.equal(localModelFor('pose-tweak'), 'prism-q-qwen-image-2.1-turbo-compact');
+  assert.equal(localModelFor('mcp'), 'prism-q-qwen-image-2.1-turbo-compact');
+  assert.equal(localModelFor('pose-extract'), 'qwen-image-2.1-Q4_K_M');
+  assert.equal(localModelFor('character-sheet'), 'qwen-image-2.1-Q4_K_M');
+  assert.equal(localModelFor('analyze'), 'qwen-image-2.1-Q4_K_M');
 });
 
 import { preprocessLocalReference, LOCAL_FIDELITY_CATEGORIES } from '../server/local-provider.mjs';
 import sharp from 'sharp';
 
-test('提取类本地切回20步CFG3保真档，负面含无头词；生图仍Turbo', () => {
+test('提取类本地Q4 20步CFG3保真档，负面含无头词；生图PRISM Turbo', () => {
   for (const cat of ['pose-extract', 'costume-extract', 'costume-decompose', 'analyze', 'character-sheet']) {
     const wf = buildComfyWorkflow({ prompt: 'p', size: '1024x1536', imageNames: ['a.webp'], seed: 7, category: cat });
     assert.equal(wf[7].class_type, 'KSampler', cat);
     assert.equal(wf[7].inputs.steps, 20, cat);
     assert.equal(wf[7].inputs.cfg, 3, cat);
-    assert.equal(wf[12], undefined, cat);
+    assert.equal(wf[13], undefined, cat);
+    assert.equal(wf[1].inputs.unet_name, 'qwen-image-2.1-Q4_K_M.gguf', cat);
   }
   assert.match(LOCAL_NEGATIVE, /headless/);
   assert.match(LOCAL_NEGATIVE, /missing limbs/);

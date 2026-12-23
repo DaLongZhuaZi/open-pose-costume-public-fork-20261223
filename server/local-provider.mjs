@@ -1,10 +1,12 @@
-// 本地 RTX3060 provider：经 tailnet 调 TX_2 ComfyUI（Qwen-Image-2.1 Q4_K_M 多参考）。
+// 本地 RTX3060 provider：经 tailnet 调 TX_2 ComfyUI（Qwen-Image-2.1 多参考；
+// 默认档 PRISM-Q compact Turbo 量化，保真档 Q4_K_M base）。
 // ComfyUI 只绑 tailnet IP、无鉴权，绝不暴露公网；opc-api 是唯一调用方。
 // 本地离线明确报错，绝不自动回落云端（用户手动切换）。
 import { randomInt } from 'node:crypto';
 import sharp from 'sharp';
 
-export const LOCAL_MODEL = 'qwen-image-2.1-Q4_K_M';
+export const LOCAL_MODEL = 'prism-q-qwen-image-2.1-turbo-compact';
+export const LOCAL_FIDELITY_MODEL = 'qwen-image-2.1-Q4_K_M';
 export const LOCAL_OFFLINE_DETAIL =
   '本地 RTX3060 离线：无法连接 ComfyUI（电脑未开机或 ComfyUI 未启动）。未自动切换云端，请开机后重试或手动切回本站 Gemini。';
 
@@ -47,6 +49,9 @@ export function localPromptFor(prompt, category = '') {
 export const LOCAL_FIDELITY_CATEGORIES = new Set([
   'character-sheet', 'pose-extract', 'costume-extract', 'costume-decompose', 'analyze',
 ]);
+export function localModelFor(category = '') {
+  return LOCAL_FIDELITY_CATEGORIES.has(category || '') ? LOCAL_FIDELITY_MODEL : LOCAL_MODEL;
+}
 export const LOCAL_EXTRACT_CATEGORIES = new Set([
   'pose-extract', 'costume-extract', 'costume-decompose', 'analyze',
 ]);
@@ -92,10 +97,9 @@ export async function preprocessLocalReference(buffer, category = '') {
 
 export function buildComfyWorkflow({ prompt, size, imageNames = [], seed = randomInt(0, 2 ** 31), category = '' }) {
   const [width, height] = localSizeFor(size);
+  const fidelity = LOCAL_FIDELITY_CATEGORIES.has(category || '');
+  const latent = imageNames.length ? ['5', 2] : ['6', 0];
   const workflow = {
-    1: { class_type: 'UnetLoaderGGUF', inputs: { unet_name: 'qwen-image-2.1-Q4_K_M.gguf' } },
-    // QwenImage21Cache 实测采样 17.8s/it -> 6.8s/it（20步 cfg3 er_sde 不变，保真优先）。
-    2: { class_type: 'QwenImage21Cache', inputs: { model: ['1', 0], device: 'cpu', dtype: 'int8' } },
     3: {
       class_type: 'CLIPLoader',
       inputs: { clip_name: 'qwen3vl_8b_int8_convrot.safetensors', type: 'qwen_image', device: 'cpu' },
@@ -111,14 +115,23 @@ export function buildComfyWorkflow({ prompt, size, imageNames = [], seed = rando
         resolution: 768,
       },
     },
-    7: {
+    8: { class_type: 'VAEDecode', inputs: { samples: ['7', 0], vae: ['4', 0] } },
+    9: { class_type: 'SaveImage', inputs: { images: ['8', 0], filename_prefix: 'opc/local' } },
+  };
+  if (fidelity) {
+    // 保真档（提取/标准图/一图解析）：Q4 base 20步 CFG3，负面词生效，
+    // Turbo 蒸馏不适合 CFG3（2026-12-23 用户批准 PRISM 默认档时定）。
+    workflow[1] = { class_type: 'UnetLoaderGGUF', inputs: { unet_name: 'qwen-image-2.1-Q4_K_M.gguf' } };
+    // QwenImage21Cache 实测采样 17.8s/it -> 6.8s/it（20步 cfg3 er_sde 不变）。
+    workflow[2] = { class_type: 'QwenImage21Cache', inputs: { model: ['1', 0], device: 'cpu', dtype: 'int8' } };
+    workflow[7] = {
       class_type: 'KSampler',
       inputs: {
         model: ['2', 0],
         positive: ['5', 0],
         negative: ['5', 1],
         // 有参考图时用编码器 latent（画布跟随参考图）；纯文字用空 latent 按尺寸档。
-        latent_image: imageNames.length ? ['5', 2] : ['6', 0],
+        latent_image: latent,
         seed,
         steps: 20,
         cfg: 3,
@@ -126,30 +139,25 @@ export function buildComfyWorkflow({ prompt, size, imageNames = [], seed = rando
         scheduler: 'beta',
         denoise: 1,
       },
-    },
-    8: { class_type: 'VAEDecode', inputs: { samples: ['7', 0], vae: ['4', 0] } },
-    9: { class_type: 'SaveImage', inputs: { images: ['8', 0], filename_prefix: 'opc/local' } },
-  };
-  // Viggle Turbo v0.3 6步 CFG1 为本地默认（实测三参考309s vs 定版411s，肤质/保真不降）；
-  // 角色标准图与提取类保真优先，保留20步CFG3定版（负面词生效）。
-  if (!LOCAL_FIDELITY_CATEGORIES.has(category || '')) {
-    workflow[12] = {
-      class_type: 'ViggleTurboLora',
-      inputs: {
-        model: ['2', 0],
-        lora_name: 'Qwen-Image-2.1-viggle-turbo-v0.3-6step-lora-r128.safetensors',
-        strength: 1.0,
-      },
+    };
+  } else {
+    // 默认档：PRISM-Q compact（Turbo 检查点 int8 trellis 量化，保真分 60.5
+    // vs Q4_K_M 25.1，同体积；2026-12-23 同任务对比后用户批准正式切换）。
+    // stock UNETLoader 加载（PRISM-Q 节点包 patch 解码），官方 Turbo
+    // 8步 CFG1 euler + ManualSigmas 官方 schedule，负面词不生效。
+    workflow[1] = {
+      class_type: 'UNETLoader',
+      inputs: { unet_name: 'prism_q_qwen_image_2.1_turbo_compact.safetensors', weight_dtype: 'default' },
     };
     workflow[13] = {
-      class_type: 'ViggleTurboSigmas',
-      inputs: { latent: imageNames.length ? ['5', 2] : ['6', 0], nodes: '1.0, 0.9375, 0.875, 0.75, 0.5, 0.25' },
+      class_type: 'ManualSigmas',
+      inputs: { sigmas: '1.0, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.704534, 0.414568, 0' },
     };
     workflow[14] = { class_type: 'KSamplerSelect', inputs: { sampler_name: 'euler' } };
     workflow[7] = {
       class_type: 'SamplerCustom',
       inputs: {
-        model: ['12', 0],
+        model: ['1', 0],
         add_noise: true,
         noise_seed: seed,
         cfg: 1,
@@ -157,7 +165,7 @@ export function buildComfyWorkflow({ prompt, size, imageNames = [], seed = rando
         negative: ['5', 0],
         sampler: ['14', 0],
         sigmas: ['13', 0],
-        latent_image: imageNames.length ? ['5', 2] : ['6', 0],
+        latent_image: latent,
       },
     };
   }
@@ -167,9 +175,8 @@ export function buildComfyWorkflow({ prompt, size, imageNames = [], seed = rando
       inputs: { width, height, batch_size: 1 },
     };
   imageNames.forEach((name, index) => {
-    // LoadImage 节点从 20 起编号：12/13/14 是 Turbo 节点，10 起编号时
-    // 第 3 张参考图会覆盖 ViggleTurboLora（SamplerCustom model 收到 IMAGE，
-    // ComfyUI validation 400，2026-12-23 studio 三参考实发）。
+    // LoadImage 节点从 20 起编号，避免覆盖 12/13/14 采样节点
+    // （三参考时曾覆盖 Turbo LoRA 致 ComfyUI validation 400，2026-12-23 实发）。
     const nodeId = String(20 + index);
     workflow[nodeId] = { class_type: 'LoadImage', inputs: { image: name } };
     workflow[5].inputs[`images.image_${index + 1}`] = [nodeId, 0];
@@ -320,6 +327,28 @@ function toDataUrl(bytes) {
   return `data:${mime};base64,${bytes.toString('base64')}`;
 }
 
+// 跨模型任务间卸载：PRISM 与 Q4 同进程切换时旧模型显存不卸净会 OOM
+// （2026-12-23 对比实发 allocated 4.75GiB）。opc-api 本地串行闸门保证
+// 同时只有一个本地任务，故模块级记录上次模型即可；类别模型变化时先
+// POST /free 卸载并等显存回落再提交。卸载失败只记日志不阻断（提交后
+// 若 OOM 会以 ComfyUI 原文报错透传）。
+let lastLocalModel = null;
+export async function unloadComfyModels(base, signal) {
+  const response = await comfyFetch(base, '/free', {
+    method: 'POST',
+    signal,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ unload_models: true, free_memory: true }),
+  }, 30_000);
+  if (!response.ok) throw new LocalProviderError(response.status, `本地 ComfyUI 模型卸载失败 HTTP ${response.status}`);
+  // 等显存回落（最多约 15 秒）：桌面基线约 1GB，空闲应回到 4.5GB 以上。
+  for (let i = 0; i < 5; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    const status = await checkLocalOnline(base).catch(() => ({ online: false }));
+    if (!status.online || (status.vramFreeMb ?? 0) >= 4500) break;
+  }
+}
+
 // images: webp Buffer 数组（prepareReferences 输出）。返回 data URL。
 export async function callLocalComfy({ base, job, images, onStatus }) {
   const signal = job.controller.signal;
@@ -329,6 +358,17 @@ export async function callLocalComfy({ base, job, images, onStatus }) {
     imageNames.push(await uploadToComfy(base, signal, image, `opc-${job.id}-${index + 1}.webp`, 'image/webp'));
   }
 
+  const model = localModelFor(job.category || '');
+  if (lastLocalModel && lastLocalModel !== model) {
+    try {
+      console.log(`[local] job ${job.id} 跨模型 ${lastLocalModel} -> ${model}，先卸载旧模型`);
+      await unloadComfyModels(base, signal);
+    } catch (error) {
+      if (signal.aborted) throw error;
+      console.warn(`[local] job ${job.id} 模型卸载失败，继续提交：${error?.detail || error?.message || error}`);
+    }
+  }
+  lastLocalModel = model;
   const workflow = buildComfyWorkflow({ prompt: job.prompt, size: job.size, imageNames, category: job.category || '' });
   onStatus?.('generating');
   const entry = await runComfyPrompt(base, signal, workflow, 15 * 60 * 1000, '生成');

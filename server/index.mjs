@@ -27,7 +27,7 @@ import {
 import { createToolCaller, handleMcpMessage } from './mcp-core.mjs';
 import { sanitizeUpstreamDetail, upstreamErrorDetail } from './upstream-error.mjs';
 import { createSiteGate, GateError, isCaptchaQueueTimeout } from './site-gate.mjs';
-import { callLocalComfy, checkLocalOnline, LocalProviderError, LOCAL_MODEL } from './local-provider.mjs';
+import { callLocalComfy, checkLocalOnline, LocalProviderError, localModelFor } from './local-provider.mjs';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
@@ -574,7 +574,7 @@ async function submitJob(request, response) {
   if (route === 'site' && store.remaining() <= 0)
     throw new ApiError(429, 'daily_limit_reached', `今日本站生成额度已用完（每日 ${store.dailyLimit} 次），请明天再试或切换 OpenWego 免费生成。`);
   store.insert({
-    id, route, model: route === 'site' ? siteModel() : route === 'local' ? LOCAL_MODEL : model, prompt, size, quality, category,
+    id, route, model: route === 'site' ? siteModel() : route === 'local' ? localModelFor(category) : model, prompt, size, quality, category,
     refs: references.map((r) => ({ kind: r.kind, id: r.id || '', type: r.type })),
     createdAt: now,
   });

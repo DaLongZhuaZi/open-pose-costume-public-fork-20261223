@@ -517,7 +517,7 @@ export function createToolCaller({
   async function submitJob(refs, prompt, size = '1024x1536', category = 'mcp', route = 'site') {
     const form = new FormData();
     form.set('route', route === 'local' ? 'local' : 'site');
-    form.set('model', route === 'local' ? 'qwen-image-2.1-Q4_K_M' : 'nano-banana-3');
+    form.set('model', route === 'local' ? 'prism-q-qwen-image-2.1-turbo-compact' : 'nano-banana-3');
     form.set('prompt', prompt);
     form.set('size', size);
     form.set('quality', 'auto');
